@@ -2,6 +2,10 @@
 
 A little illustrated cat who walks across your monitors, chases a ball, and occasionally judges your tab count. When it’s time to rest your eyes, she asks from a speech bubble right on your desktop.
 
+[![Animated demo of meme walking across the desktop, offering an eye break, and switching to Nova for a flight](docs/images/meme-demo.webp)](docs/images/meme-demo.mp4)
+
+[Watch the full demo (22 seconds, MP4)](docs/images/meme-demo.mp4)
+
 **[Download for Apple Silicon](https://github.com/alenjosesr/meme/releases/latest)** · [Installation](#install-on-your-mac) · [Build from source](#build-from-source)
 
 ![The Companion window with meme resting on a sunlit window seat, play controls and her daily activity](docs/images/companion.jpg)
