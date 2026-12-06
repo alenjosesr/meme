@@ -3,6 +3,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      notarize:
+        description: Sign with Developer ID and submit to Apple (manual runs never publish)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -25,10 +30,23 @@ jobs:
             exit 1
           fi
           echo "DMG=meme-$version-arm64.dmg" >> "$GITHUB_ENV"
-      - name: Build and verify installer
+      - name: Build signed and notarized installer
+        if: github.event_name == 'push' || inputs.notarize
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: ./Tools/package-dmg.sh --notarize
+      - name: Build local-style installer
+        if: github.event_name == 'workflow_dispatch' && !inputs.notarize
+        run: ./Tools/package-dmg.sh
+      - name: Verify final installer
+        env:
+          SIGNED_CHECK: ${{ inputs.notarize }}
         shell: bash
         run: |
-          ./Tools/package-dmg.sh
           cd build
           shasum -a 256 -c "$DMG.sha256"
           mount="$RUNNER_TEMP/meme-volume"
@@ -37,6 +55,12 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           test "$(readlink "$mount/Applications")" = /Applications
           codesign --verify --strict "$mount/meme.app"
+          if [[ "$GITHUB_EVENT_NAME" == push || "$SIGNED_CHECK" == true ]]; then
+            xcrun stapler validate "$DMG"
+            xcrun stapler validate "$mount/meme.app"
+            spctl --assess --type execute --verbose "$mount/meme.app"
+            spctl --assess --type open --context context:primary-signature --verbose "$DMG"
+          fi
           test "$(lipo -archs "$mount/meme.app/Contents/MacOS/meme")" = arm64
       - name: Publish tagged release
         if: github.event_name == 'push'

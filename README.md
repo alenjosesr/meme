@@ -19,7 +19,7 @@ You need an **Apple Silicon Mac** running **macOS Ventura 13 or later**. To chec
 3. Eject the disk image and open **meme** from Applications.
 4. Open **Collection** to pick a companion. Close the main window when you’re ready to work. Your companion keeps roaming, and the paw in the menu bar brings the controls back.
 
-**First launch.** This hobby release is ad-hoc signed and has not been notarized by Apple. If macOS says it cannot verify the developer, first check that your download came from this repository’s release. If you trust it, follow Apple’s **Open Anyway** instructions in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+**First launch.** Version 1.6.2 is ad-hoc signed and has not been notarized by Apple. If macOS says it cannot verify the developer, first check that your download came from this repository’s release. If you trust it, follow Apple’s **Open Anyway** instructions in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
 ## Pick your desk companion
 
@@ -68,7 +68,26 @@ To package a fresh disk image on Apple Silicon, run `./Tools/package-dmg.sh`. It
 
 ### Publish a release
 
-Update the version and build number in `Info.plist` and push that commit to `main`. Tag the commit with `v` followed by the exact app version (for example, `v1.6.3`) and push that tag. The **Apple Silicon release** workflow packages the app, checks the disk image, signature and architecture, and publishes the DMG and SHA-256 checksum to GitHub Releases. To test packaging independently, choose **Actions → Apple Silicon release → Run workflow**. Manual runs only verify the installer.
+Tagged releases use Developer ID signing, hardened runtime, secure timestamps, and Apple notarization. The workflow staples tickets to both the app and its DMG, verifies Gatekeeper assessments, and computes the checksum of the final download.
+
+#### One-time Apple and GitHub setup
+
+1. Enroll in the Apple Developer Program or use your existing membership. Find the **Team ID** in your developer account’s membership details. [Apple enrollment](https://developer.apple.com/programs/enroll/)
+2. As the team’s Account Holder, create a **Developer ID Application** certificate in Xcode → Settings → Accounts → Manage Certificates, or use Certificates, Identifiers & Profiles. In Keychain Access → My Certificates, export that identity **with its private key** as a password-protected `.p12`. [Apple certificate guide](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
+3. With two-factor authentication enabled, generate an **app-specific password** for meme releases under your Apple Account’s Sign-In and Security settings. [Apple instructions](https://support.apple.com/en-us/102654)
+4. Add these repository secrets under **Settings → Secrets and variables → Actions**. Enter secret values directly in GitHub or through the GitHub CLI.
+
+| GitHub secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE_BASE64` | Base64 of the exported signing identity. On macOS, upload directly with `base64 -i "/path/to/DeveloperID.p12" \| gh secret set APPLE_CERTIFICATE_BASE64 --repo alenjosesr/meme`. |
+| `APPLE_CERTIFICATE_PASSWORD` | Password chosen during the .p12 export |
+| `APPLE_ID` | Apple Account email for the developer team |
+| `APPLE_TEAM_ID` | The team’s 10-character identifier |
+| `APPLE_APP_SPECIFIC_PASSWORD` | The app-specific password generated in step 3 |
+
+Run **Actions → Apple Silicon release → Run workflow** with **Sign with Developer ID and submit to Apple** checked for a full rehearsal. Clearing that checkbox runs a credential-free packaging check. Both manual modes stop before publication.
+
+After the signed rehearsal passes, update the version and build number in `Info.plist`, commit, and push a matching new version tag (for example, `v1.6.3`). Tagged runs require successful signing, notarization, and verification before uploading the installer and checksum to GitHub Releases.
 
 ## License
 
