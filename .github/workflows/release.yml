@@ -1,0 +1,47 @@
+name: Apple Silicon release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release version
+        shell: bash
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag must match Info.plist (v$version)"
+            exit 1
+          fi
+          echo "DMG=meme-$version-arm64.dmg" >> "$GITHUB_ENV"
+      - name: Build and verify installer
+        shell: bash
+        run: |
+          ./Tools/package-dmg.sh
+          cd build
+          shasum -a 256 -c "$DMG.sha256"
+          mount="$RUNNER_TEMP/meme-volume"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$DMG"
+          trap 'hdiutil detach "$mount"' EXIT
+          test "$(readlink "$mount/Applications")" = /Applications
+          codesign --verify --strict "$mount/meme.app"
+          test "$(lipo -archs "$mount/meme.app/Contents/MacOS/meme")" = arm64
+      - name: Publish tagged release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "build/$DMG" "build/$DMG.sha256" \
+            --verify-tag --title "meme $GITHUB_REF_NAME for Apple Silicon" --generate-notes
