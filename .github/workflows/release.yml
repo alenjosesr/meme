@@ -7,7 +7,7 @@ on:
       notarize:
         description: Sign with Developer ID and submit to Apple (manual runs never publish)
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -15,6 +15,8 @@ permissions:
 jobs:
   package:
     runs-on: macos-15
+    env:
+      NOTARIZE: ${{ (github.event_name == 'push' && vars.MEME_NOTARIZE_RELEASES == 'true') || (github.event_name == 'workflow_dispatch' && inputs.notarize) }}
     permissions:
       contents: write
     steps:
@@ -31,7 +33,7 @@ jobs:
           fi
           echo "DMG=meme-$version-arm64.dmg" >> "$GITHUB_ENV"
       - name: Build signed and notarized installer
-        if: github.event_name == 'push' || inputs.notarize
+        if: env.NOTARIZE == 'true'
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -39,12 +41,10 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: ./Tools/package-dmg.sh --notarize
-      - name: Build local-style installer
-        if: github.event_name == 'workflow_dispatch' && !inputs.notarize
+      - name: Build ad-hoc signed installer
+        if: env.NOTARIZE != 'true'
         run: ./Tools/package-dmg.sh
       - name: Verify final installer
-        env:
-          SIGNED_CHECK: ${{ inputs.notarize }}
         shell: bash
         run: |
           cd build
@@ -55,7 +55,7 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           test "$(readlink "$mount/Applications")" = /Applications
           codesign --verify --strict "$mount/meme.app"
-          if [[ "$GITHUB_EVENT_NAME" == push || "$SIGNED_CHECK" == true ]]; then
+          if [[ "$NOTARIZE" == true ]]; then
             xcrun stapler validate "$DMG"
             xcrun stapler validate "$mount/meme.app"
             spctl --assess --type execute --verbose "$mount/meme.app"
@@ -67,5 +67,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          notes="Open the DMG, drag meme to Applications, then open it from Applications."
+          if [[ "$NOTARIZE" != true ]]; then
+            notes+=" This build is ad-hoc signed. If you trust this download and macOS cannot verify meme, click Done, then go to System Settings → Privacy & Security → Security and click Open Anyway next to meme."
+          fi
           gh release create "$GITHUB_REF_NAME" "build/$DMG" "build/$DMG.sha256" \
-            --verify-tag --title "meme $GITHUB_REF_NAME for Apple Silicon" --generate-notes
+            --verify-tag --title "meme $GITHUB_REF_NAME for Apple Silicon" --notes "$notes" --generate-notes

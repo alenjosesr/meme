@@ -17,9 +17,17 @@ You need an **Apple Silicon Mac** running **macOS Ventura 13 or later**. To chec
 1. Download the **arm64.dmg** file from [GitHub Releases](https://github.com/alenjosesr/meme/releases).
 2. Double-click the disk image. Drag **meme.app** onto the **Applications** folder inside it.
 3. Eject the disk image and open **meme** from Applications.
-4. Open **Collection** to pick a companion. Close the main window when you’re ready to work. Your companion keeps roaming, and the paw in the menu bar brings the controls back.
 
-**First launch.** Version 1.6.2 is ad-hoc signed and has not been notarized by Apple. If macOS says it cannot verify the developer, first check that your download came from this repository’s release. If you trust it, follow Apple’s **Open Anyway** instructions in **System Settings → Privacy & Security**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+**If macOS says Apple could not verify meme**, use these steps for a copy you trust from this repository’s releases.
+
+1. Click **Done** in the warning.
+2. Open **Apple menu  → System Settings → Privacy & Security**.
+3. Scroll down to **Security**, find the message about **meme**, and click **Open Anyway**.
+4. Confirm **Open** or **Open Anyway** and authenticate if prompted. Your Mac remembers this choice for this copy of meme.
+
+If the button is missing, try opening **meme** from **Applications** again, then return to **Privacy & Security**. A managed work or school Mac may require your administrator’s approval. [Apple’s first-launch guide](https://support.apple.com/en-us/102445)
+
+Once meme opens, choose a companion in **Collection**. You can close the main window and bring the controls back with the paw in the menu bar.
 
 ## Pick your desk companion
 
@@ -68,9 +76,11 @@ To package a fresh disk image on Apple Silicon, run `./Tools/package-dmg.sh`. It
 
 ### Publish a release
 
-Tagged releases use Developer ID signing, hardened runtime, secure timestamps, and Apple notarization. The workflow staples tickets to both the app and its DMG, verifies Gatekeeper assessments, and computes the checksum of the final download.
+The default release is an ad-hoc signed Apple Silicon DMG. It works without an Apple Developer Program membership or Apple credentials. Update the version and build number in `Info.plist`, commit the change, and push a matching new tag (for example, `v1.6.3`). GitHub Actions verifies the app signature, architecture, and checksum before publishing the DMG and SHA-256 file.
 
-#### One-time Apple and GitHub setup
+To rehearse the free build, select **Actions → Apple Silicon release → Run workflow** and leave the notarization box unchecked. Manual runs verify the installer without publishing a release.
+
+#### Optional Apple notarization
 
 1. Enroll in the Apple Developer Program or use your existing membership. Find the **Team ID** in your developer account’s membership details. [Apple enrollment](https://developer.apple.com/programs/enroll/)
 2. As the team’s Account Holder, create a **Developer ID Application** certificate in Xcode → Settings → Accounts → Manage Certificates, or use Certificates, Identifiers & Profiles. In Keychain Access → My Certificates, export that identity **with its private key** as a password-protected `.p12`. [Apple certificate guide](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
@@ -85,9 +95,7 @@ Tagged releases use Developer ID signing, hardened runtime, secure timestamps, a
 | `APPLE_TEAM_ID` | The team’s 10-character identifier |
 | `APPLE_APP_SPECIFIC_PASSWORD` | The app-specific password generated in step 3 |
 
-Run **Actions → Apple Silicon release → Run workflow** with **Sign with Developer ID and submit to Apple** checked for a full rehearsal. Clearing that checkbox runs a credential-free packaging check. Both manual modes stop before publication.
-
-After the signed rehearsal passes, update the version and build number in `Info.plist`, commit, and push a matching new version tag (for example, `v1.6.3`). Tagged runs require successful signing, notarization, and verification before uploading the installer and checksum to GitHub Releases.
+Test the credentials under **Actions → Apple Silicon release → Run workflow** by checking **Sign with Developer ID and submit to Apple**. After a successful rehearsal, set the Actions repository **variable** `MEME_NOTARIZE_RELEASES` to `true` to enable notarization for future tags. Tagged runs in this mode require successful Apple notarization and Gatekeeper verification before publishing. Remove the variable to return to free ad-hoc releases.
 
 ## License
 
