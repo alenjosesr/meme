@@ -11,6 +11,7 @@
 		0EEBC1ADCC738B635AC5F0E7 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8C16BA6C6084D86E401ED337 /* Cocoa.framework */; };
 		121499F279E2A908C95DD608 /* EyeBreaks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2696E4AEC9F4434D2D0EB71E /* EyeBreaks.swift */; };
 		A1C0FFEE00000000000000A1 /* Care.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000A2 /* Care.swift */; };
+		EB78469FF12B4B9DAC32B6A1 /* LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = EB78469FF12B4B9DAC32B6A2 /* LICENSE.txt */; };
 		13CCEB2CDB064D66895BD8FD /* window-seat.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 4796841C9B059F6D39AB4E27 /* window-seat.jpg */; };
 		2F4063447A049E502975934B /* World.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BDDA08BF3558907E9DA9419 /* World.swift */; };
 		C43ACBF0B1C893D066829D5F /* meme.icns in Resources */ = {isa = PBXBuildFile; fileRef = 4A61F117856878DDC4E4BD41 /* meme.icns */; };
@@ -26,6 +27,7 @@
 		2BDDA08BF3558907E9DA9419 /* World.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = World.swift; sourceTree = "<group>"; };
 		34EFED3BACA0DFA994CFB5B2 /* main.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		35B2DCD8CDAD737A7B4C954C /* meme.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = meme.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EB78469FF12B4B9DAC32B6A2 /* LICENSE.txt */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text; path = "LICENSE.txt"; sourceTree = "<group>"; };
 		4796841C9B059F6D39AB4E27 /* window-seat.jpg */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = image.jpeg; path = "window-seat.jpg"; sourceTree = "<group>"; };
 		4A61F117856878DDC4E4BD41 /* meme.icns */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = image.icns; path = meme.icns; sourceTree = "<group>"; };
 		68721BCA833E9457E683FA0B /* build.sh */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.script.sh; path = build.sh; sourceTree = "<group>"; };
@@ -60,6 +62,7 @@
 			isa = PBXGroup;
 			children = (
 				86990C43DD6DEFA1058E81DD /* Art */,
+				EB78469FF12B4B9DAC32B6A2 /* LICENSE.txt */,
 				4796841C9B059F6D39AB4E27 /* window-seat.jpg */,
 				4A61F117856878DDC4E4BD41 /* meme.icns */,
 			);
@@ -162,6 +165,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E9FB2DC65C16DD119B31C044 /* Art in Resources */,
+				EB78469FF12B4B9DAC32B6A1 /* LICENSE.txt in Resources */,
 				13CCEB2CDB064D66895BD8FD /* window-seat.jpg in Resources */,
 				C43ACBF0B1C893D066829D5F /* meme.icns in Resources */,
 			);

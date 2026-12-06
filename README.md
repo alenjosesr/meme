@@ -65,3 +65,7 @@ To package a fresh disk image on Apple Silicon, run `./Tools/package-dmg.sh`. It
 ### Publish a release
 
 Update the version and build number in `Info.plist` and push that commit to `main`. Tag the commit with `v` followed by the exact app version (for example, `v1.6.3`) and push that tag. The **Apple Silicon release** workflow packages the app, checks the disk image, signature and architecture, and publishes the DMG and SHA-256 checksum to GitHub Releases. To test packaging independently, choose **Actions → Apple Silicon release → Run workflow**. Manual runs only verify the installer.
+
+## License
+
+You can install meme and privately modify it for your own use, including on your work desktop. Please share the official download link with friends. Redistributing copies, selling a modified version, or bundling meme with another product requires prior written permission from Alen Joses R. Third-party characters and marks are excluded from the grant. [Read the personal-use license](LICENSE.txt).

@@ -1,0 +1,28 @@
+meme Personal Use License
+Copyright 2026 Alen Joses R
+
+You may download, install, and run meme for your own personal use, including
+as your own desktop companion while you work. You may inspect the source,
+make private changes, build your own version, and keep backup copies for that
+same purpose. Keep this license and the copyright notices with those copies.
+
+You may share links to the official repository and downloads. To redistribute
+copies of the app, source, or project assets, whether modified or unmodified,
+free or paid, you need prior written permission from Alen Joses R. Selling,
+sublicensing, bundling meme with another product, or offering it as part of
+a commercial service also requires prior written permission.
+
+This grant covers only material Alen Joses R has authority to license.
+You may use the included project artwork as part of your personal copy of
+meme. Separate reuse of the artwork or branding requires permission from
+the relevant rights holder. Third-party characters, names, and marks,
+including Baby Groot, Iron Man, and Spider-Man, are excluded from this grant.
+Any separately licensed components remain subject to their own terms.
+
+This license preserves rights available under applicable law and permissions
+GitHub grants under its terms for viewing and forking a public repository.
+All other rights are reserved. To request additional permission, contact
+Alen Joses R through https://github.com/alenjosesr/meme.
+
+The software is provided as is, without warranties, to the extent permitted
+by applicable law.
