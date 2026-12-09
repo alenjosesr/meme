@@ -24,6 +24,7 @@ A little illustrated cat who walks across your monitors, chases a ball, and occa
 - **Her profile.** Chat shows a line about who she is, how happy she is, the treats she has left today and how many chats you've had. In a narrow window it sits at the top of the conversation; in a wide one it's in the side panel. The Companion scene shows her happiness and treats beside her mood.
 - **Speech that wraps.** On your desktop, long lines break into a short, even block instead of one long strip.
 - **Any focus length.** Next to 15, 25, 50 and 90 minutes, **Custom** takes anything from 5 minutes to 3 hours, and the length you choose is remembered. In chat, "focus for 40 minutes" works too.
+- **Hear about new versions.** Once a day meme checks GitHub for a newer release. When there is one, a banner on the Companion page offers **Download**, your companion mentions it once on the desktop, and the paw menu gets a **Download** item. Turn it off in Settings.
 - **Fixes.** The app no longer crashes when VoiceOver reads a long chat, and the guarded-treat card on Focus no longer breaks apart in a narrow window.
 
 ## What's new in 2.1
@@ -201,6 +202,8 @@ All 13 companions use illustrated artwork, and each has its own personality, tre
 
 > [!IMPORTANT]
 > meme has no accounts, no servers and no analytics. Your journal, reminders, dreams, rhythm and chat stay in your Mac's preferences. Smarter chat uses Apple's **on-device** model, so your messages never leave the Mac. Camera detection only checks *whether* a camera is in use; meme never sees the picture.
+>
+> The one network request is the update check: once a day meme asks GitHub for the newest version number (`api.github.com/repos/alenjosesr/meme/releases/latest`), with no cookies and nothing about you. Turn it off in **Settings → About → Check for updates**.
 
 ## Build from source
 
@@ -262,7 +265,7 @@ Test the credentials under **Actions → Apple Silicon release → Run workflow*
 
 <br>
 
-Chat shows typing dots and the companion's profile, desktop speech wraps into an even block, and focus takes any length from 5 minutes to 3 hours. Fixes a crash when VoiceOver reads a long chat and the treat card on Focus in a narrow window. Found by the UI audit in `docs/UI-AUDIT-2.1.md`.
+Chat shows typing dots and the companion's profile, desktop speech wraps into an even block, focus takes any length from 5 minutes to 3 hours, and meme tells you when a newer version is on GitHub. Fixes a crash when VoiceOver reads a long chat and the treat card on Focus in a narrow window. Found by the UI audit in `docs/UI-AUDIT-2.1.md`.
 </details>
 
 <details>

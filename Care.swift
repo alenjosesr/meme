@@ -28,6 +28,8 @@ final class Prefs: ObservableObject {
   @Published var learnRhythm: Bool { didSet { save(learnRhythm, "learnRhythm") } }
   /// 2.0: chat and dreams written by Apple Intelligence, when available.
   @Published var smartChat: Bool { didSet { save(smartChat, "smartChat") } }
+  /// 2.1.1: once a day, ask GitHub whether a newer meme is out.
+  @Published var checkUpdates: Bool { didSet { save(checkUpdates, "checkUpdates") } }
   /// 1.9: where the companion settles during focus, once you've taught it.
   @Published var focusSpot: FocusSpot? {
     didSet {
@@ -45,8 +47,9 @@ final class Prefs: ObservableObject {
       "chatter": Chatter.sometimes.rawValue, "petSize": Size.medium.rawValue,
       "openHomeAtLaunch": true, "holdDuringFocus": true, "keepOnDesktop": true,
       "mannerly": true, "trails": true, "dancesToMusic": true, "guardTreat": true,
-      "learnRhythm": true, "smartChat": true,
+      "learnRhythm": true, "smartChat": true, "checkUpdates": true,
     ])
+    checkUpdates = defaults.bool(forKey: "checkUpdates")
     learnRhythm = defaults.bool(forKey: "learnRhythm")
     smartChat = defaults.bool(forKey: "smartChat")
     focusSpot = defaults.data(forKey: "focusSpot").flatMap { try? JSONDecoder().decode(FocusSpot.self, from: $0) }

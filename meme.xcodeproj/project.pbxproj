@@ -13,6 +13,7 @@
 		A1C0FFEE00000000000000A1 /* Care.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000A2 /* Care.swift */; };
 		A1C0FFEE00000000000000F1 /* Brain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000F2 /* Brain.swift */; };
 		A1C0FFEE00000000000000G1 /* Glass.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000G2 /* Glass.swift */; };
+		A1C0FFEE00000000000000U1 /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000U2 /* Updates.swift */; };
 		A1C0FFEE00000000000000E1 /* MemoryVoices.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000E2 /* MemoryVoices.swift */; };
 		A1C0FFEE00000000000000D1 /* Memory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000D2 /* Memory.swift */; };
 		A1C0FFEE00000000000000C1 /* Manners.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000C2 /* Manners.swift */; };
@@ -32,6 +33,7 @@
 		A1C0FFEE00000000000000A2 /* Care.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Care.swift; sourceTree = "<group>"; };
 		A1C0FFEE00000000000000F2 /* Brain.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Brain.swift; sourceTree = "<group>"; };
 		A1C0FFEE00000000000000G2 /* Glass.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Glass.swift; sourceTree = "<group>"; };
+		A1C0FFEE00000000000000U2 /* Updates.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
 		A1C0FFEE00000000000000E2 /* MemoryVoices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MemoryVoices.swift; sourceTree = "<group>"; };
 		A1C0FFEE00000000000000D2 /* Memory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Memory.swift; sourceTree = "<group>"; };
 		A1C0FFEE00000000000000C2 /* Manners.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Manners.swift; sourceTree = "<group>"; };
@@ -119,6 +121,7 @@
 				A1C0FFEE00000000000000A2 /* Care.swift */,
 				A1C0FFEE00000000000000F2 /* Brain.swift */,
 				A1C0FFEE00000000000000G2 /* Glass.swift */,
+				A1C0FFEE00000000000000U2 /* Updates.swift */,
 				A1C0FFEE00000000000000E2 /* MemoryVoices.swift */,
 				A1C0FFEE00000000000000D2 /* Memory.swift */,
 				A1C0FFEE00000000000000C2 /* Manners.swift */,
@@ -203,6 +206,7 @@
 				A1C0FFEE00000000000000A1 /* Care.swift in Sources */,
 				A1C0FFEE00000000000000F1 /* Brain.swift in Sources */,
 				A1C0FFEE00000000000000G1 /* Glass.swift in Sources */,
+				A1C0FFEE00000000000000U1 /* Updates.swift in Sources */,
 				A1C0FFEE00000000000000E1 /* MemoryVoices.swift in Sources */,
 				A1C0FFEE00000000000000D1 /* Memory.swift in Sources */,
 				A1C0FFEE00000000000000C1 /* Manners.swift in Sources */,

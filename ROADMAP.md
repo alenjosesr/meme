@@ -199,6 +199,7 @@ The audit in `docs/UI-AUDIT-2.1.md` found 20 gaps; the owner added four of their
 - The profile from the design mockup: her personality line, happiness, treats left and chats today (owner).
 - Desktop speech wraps into an even block (owner).
 - Custom focus length, 5 minutes to 3 hours, remembered (owner).
+- Update notice: a daily GitHub version check with a Companion banner, one desktop line per version and a paw-menu item, behind a Settings switch (owner).
 - Crash when VoiceOver reads a long chat (audit 1), message field label (audit 4), treat card in a narrow window (audit 3), fades under the status line and at the ends of the suggestions (audit 8, 9).
 
 **Validated:** smoke test (new checks for focus lengths, wrapping and bios) and both builds. In the real window, in Dark and Light Mode at 780, 940 and 1412 pt wide: the typing dots, the profile header and panel, a wrapped desktop bubble, the Custom popover setting 40 minutes, and 14 more chat messages followed by accessibility reads of every page with no crash.

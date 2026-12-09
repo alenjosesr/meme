@@ -16,6 +16,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   lazy var journal = Journal(defaults: store)
   lazy var prefs = Prefs(defaults: store)
   lazy var focus = FocusSession(defaults: store)
+  /// 2.1.1: `-memePretendVersion 1.0` (a launch argument, never saved) tests the update notice.
+  lazy var updates = UpdateChecker(
+    defaults: store,
+    current: (CommandLine.arguments.contains("--smoke-test") ? nil : UserDefaults.standard.string(forKey: "memePretendVersion"))
+      ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"))
+  var updateTimer: Timer?
   lazy var chatLog = ChatLog(kind:homeModel.active)
   let homeModel = HomeModel()
   var activeCare: UUID?
@@ -105,11 +111,13 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tryReminder: { [weak self] in self?.reminders.trigger($0) },
         startFocus: { [weak self] in self?.startFocus() },
         endFocus: { [weak self] in self?.endFocus() },
-        describeSpot: { [weak self] in self?.spotDescription($0) ?? "" })
+        describeSpot: { [weak self] in self?.spotDescription($0) ?? "" },
+        openUpdate: { [weak self] in self?.openUpdate() },
+        checkUpdates: { [weak self] in self?.checkForUpdates(force: true) })
       let root = HomeView(
         model: homeModel, focus: focus, portrait: portrait, routine: routine,
         reminders: reminders, journal: journal, prefs: prefs, chat: chatLog, guardian: guardian,
-        rhythm: rhythm, diary: diary, landscape: room,
+        rhythm: rhythm, diary: diary, updates: updates, landscape: room,
         actions: actions)
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 940, height: 660),
@@ -446,6 +454,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if prefs.openHomeAtLaunch || smoking { showHome() }
     if smoking { smoke() }
     if CommandLine.arguments.contains("--brain-eval") { Task { @MainActor in await self.brainEval() } }
+    if !smoking && !CommandLine.arguments.contains("--brain-eval") {
+      // The check itself waits a day between requests; this only gives it a chance to run.
+      checkForUpdates()
+      updateTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.checkForUpdates() }
+    }
     if CommandLine.arguments.contains("--settings") { showSettings() }
     if CommandLine.arguments.contains("--collection") { showCollection() }
   }
@@ -538,6 +551,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     item("My Companion", #selector(showCompanionPage), false, "pawprint")
     item("Chat with " + homeModel.active.name + "…", #selector(showChat), false, "bubble.left")
+    if prefs.checkUpdates, let update = updates.newest {
+      item("Download meme \(update.version)…", #selector(openUpdate), false, "arrow.down.circle")
+    }
     menu.addItem(.separator())
     item("Come here", #selector(come), false, "hand.wave")
     item(homeModel.active.signature, #selector(performTrick), false, "sparkles")
@@ -558,6 +574,26 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     item("Quit meme", #selector(quit))
   }
   @objc func quit() { NSApp.terminate(nil) }
+  /// 2.1.1: asks GitHub at most once a day; `force` is "Check now" in Settings.
+  func checkForUpdates(force: Bool = false) {
+    guard prefs.checkUpdates else { return }
+    Task { @MainActor [weak self] in await self?.updates.check(force: force) }
+  }
+  @objc func openUpdate() {
+    guard let page = updates.newest?.page else { return }
+    NSWorkspace.shared.open(page)
+  }
+  /// Says the update line once per version, when she isn't busy, quiet or hiding.
+  @discardableResult
+  func announceUpdate() -> Bool {
+    guard prefs.checkUpdates, updates.needsAnnouncing, let v = updates.newest?.version,
+      !quiet, !focus.running, !napping, shy == nil, now >= bubbleUntil
+    else { return false }
+    updates.markAnnounced()
+    act("waving", 1.2)
+    say(String(format: homeModel.active.updateLine, v))
+    return true
+  }
   @objc func toggleQuiet() { quiet.toggle() }
   @objc func toggleVoice() { spoken.toggle() }
   @objc func toggleFocus() { if focus.active { endFocus() } else { startFocus() } }
@@ -649,6 +685,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
       }
     }
+    announceUpdate()
     guard prefs.learnRhythm else { return }
     let first = rhythm.note(date)
     guard let start = rhythm.usualStart(date), let stop = rhythm.usualStop(date), !quiet,
@@ -1845,6 +1882,64 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     say(longLine)
     precondition(bubble.frame.size == longSize)
     report.append("Speech bubble wraps long lines: \(Int(longSize.width))×\(Int(longSize.height)) pt.")
+    // 2.1.1: the update check, against a fake GitHub. Nothing here touches the network.
+    precondition(UpdateChecker.isNewer("2.2", than: "2.1.1") && UpdateChecker.isNewer("2.10", than: "2.9"))
+    precondition(!UpdateChecker.isNewer("2.1.0", than: "2.1") && !UpdateChecker.isNewer("1.6.2", than: "2.1.1"))
+    func releaseJSON(_ tag: String, _ link: String, prerelease: Bool = false) -> Data {
+      Data(#"{"tag_name":"\#(tag)","html_url":"\#(link)","draft":false,"prerelease":\#(prerelease)}"#.utf8)
+    }
+    let page = "https://github.com/alenjosesr/meme/releases/tag/v2.2"
+    precondition(try! UpdateChecker.parse(releaseJSON("v2.2", "https://evil.example/meme.dmg")) == nil)
+    precondition(try! UpdateChecker.parse(releaseJSON("v2.2", page, prerelease: true)) == nil)
+    precondition(try! UpdateChecker.parse(releaseJSON("nightly", page)) == nil)
+    let checker = UpdateChecker(defaults: store, current: "2.1.1")
+    checker.forget()
+    var served = releaseJSON("v2.2", page), requests = 0
+    checker.fetch = { _ in requests += 1; return served }
+    func checkNow(force: Bool = false) {
+      var done = false
+      Task { @MainActor in await checker.check(force: force); done = true }
+      while !done { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+    checkNow()
+    precondition(requests == 1 && checker.available?.version == "2.2" && checker.available?.page.absoluteString == page)
+    checkNow()
+    precondition(requests == 1, "checks at most once a day")
+    checker.dismiss()
+    precondition(checker.available == nil && checker.newest?.version == "2.2")
+    precondition(UpdateChecker(defaults: store, current: "2.1.1").available == nil, "Not now survives relaunching")
+    served = releaseJSON("v2.3", page.replacingOccurrences(of: "2.2", with: "2.3"))
+    checkNow(force: true)
+    precondition(requests == 2 && checker.available?.version == "2.3", "a newer version shows again")
+    served = releaseJSON("v2.1.1", page)
+    checkNow(force: true)
+    precondition(checker.available == nil && checker.newest == nil && checker.status == "You’re up to date.")
+    checker.fetch = { _ in throw URLError(.notConnectedToInternet) }
+    checkNow(force: true)
+    precondition(checker.status.hasPrefix("Couldn’t reach GitHub"))
+    // The app's own checker: the paw menu item and the one-time line on the desktop.
+    updates.fetch = { _ in releaseJSON("v9.0", page.replacingOccurrences(of: "2.2", with: "9.0")) }
+    var fetched = false
+    Task { @MainActor in await self.updates.check(force: true); fetched = true }
+    while !fetched { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    rebuildMenu()
+    precondition(menu.items.contains { $0.title == "Download meme 9.0…" })
+    let wasQuiet = quiet, wasNapping = napping
+    quiet = false
+    napping = false
+    bubbleUntil = 0
+    precondition(announceUpdate() && bubbleView.line == String(format: homeModel.active.updateLine, "9.0"))
+    bubbleUntil = 0
+    precondition(!announceUpdate(), "announced once per version")
+    prefs.checkUpdates = false
+    rebuildMenu()
+    precondition(!menu.items.contains { $0.title.hasPrefix("Download meme") })
+    prefs.checkUpdates = true
+    updates.forget()
+    quiet = wasQuiet
+    napping = wasNapping
+    precondition(CompanionKind.allCases.allSatisfy { $0.updateLine.contains("%@") })
+    report.append("Update check: versions, safe links, once a day, Not now, menu and announcement passed.")
     // 2.1.1: every companion has a profile line.
     precondition(CompanionKind.allCases.allSatisfy { !$0.bio.isEmpty && $0.bio.count <= 64 })
     // 1.7: the chat keeps reporting its newest line past the 200-line cap.

@@ -218,6 +218,8 @@ struct HomeActions {
   var startFocus: () -> Void
   var endFocus: () -> Void
   var describeSpot: (FocusSpot) -> String = { _ in "" }
+  var openUpdate: () -> Void = {}
+  var checkUpdates: () -> Void = {}
 }
 
 extension Color {
@@ -246,6 +248,7 @@ struct HomeView: View {
   let guardian: FocusGuard
   let rhythm: Rhythm
   let diary: DreamDiary
+  let updates: UpdateChecker
   let landscape: NSImage
   let actions: HomeActions
   var body: some View {
@@ -274,7 +277,7 @@ struct HomeView: View {
       CompanionPage(
         model: model, portrait: portrait, journal: journal, routine: routine,
         reminders: reminders, focus: focus, prefs: prefs, rhythm: rhythm, diary: diary,
-        chat: chat, landscape: landscape, actions: actions)
+        chat: chat, updates: updates, landscape: landscape, actions: actions)
     case .collection: CollectionPage(model:model,choose:actions.choose)
     case .chat: ChatPage(chat: chat, model: model, prefs: prefs, journal: journal, name: model.active.name, landscape: landscape, send: actions.send)
     case .focus:
@@ -282,7 +285,7 @@ struct HomeView: View {
         focus: focus, prefs: prefs, model: model, guardian: guardian, portrait: portrait,
         landscape: landscape, actions: actions)
     case .reminders: RemindersPage(routine: routine, reminders: reminders, actions: actions)
-    case .settings: SettingsPage(prefs: prefs, model: model, rhythm: rhythm, actions: actions)
+    case .settings: SettingsPage(prefs: prefs, model: model, rhythm: rhythm, updates: updates, actions: actions)
     }
   }
 }
@@ -324,6 +327,31 @@ private struct Card<Content: View>: View {
 }
 
 // MARK: - Memory (1.9)
+
+/// 2.1.1: a newer meme is on GitHub.
+private struct UpdateBanner: View {
+  let update: AvailableUpdate
+  let open: () -> Void
+  let later: () -> Void
+  var body: some View {
+    HStack(alignment: .center, spacing: 14) {
+      Image(systemName: "arrow.down.circle.fill").font(.system(size: 26))
+        .symbolRenderingMode(.palette).foregroundStyle(.white, Color.fern)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("meme \(update.version) is out").font(.system(.headline, design: .rounded))
+        Text("See what’s new and download it from GitHub.").font(.callout).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 8)
+      Button("Not now", action: later).buttonStyle(PillButtonStyle())
+      Button(action: open) { Label("Download", systemImage: "arrow.down") }
+        .buttonStyle(PillButtonStyle(prominent: true))
+        .help("Opens the release page on GitHub")
+    }
+    .padding(.horizontal, 18).padding(.vertical, 14)
+    .glass(cornerRadius: 22)
+  }
+}
 
 private struct DreamCard: View {
   let dream: Dream
@@ -517,6 +545,7 @@ private struct CompanionPage: View {
   @ObservedObject var rhythm: Rhythm
   @ObservedObject var diary: DreamDiary
   @ObservedObject var chat: ChatLog
+  @ObservedObject var updates: UpdateChecker
   let landscape: NSImage
   let actions: HomeActions
   @State private var showDiary = false
@@ -547,6 +576,9 @@ private struct CompanionPage: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
+        if prefs.checkUpdates, let update = updates.available {
+          UpdateBanner(update: update, open: actions.openUpdate) { withAnimation { updates.dismiss() } }
+        }
         if let dream = diary.unread {
           DreamCard(dream: dream, name: CompanionKind(rawValue: dream.companion)?.name ?? model.active.name) {
             withAnimation { diary.markRead() }
@@ -1474,6 +1506,7 @@ private struct SettingsPage: View {
   @ObservedObject var prefs: Prefs
   @ObservedObject var model: HomeModel
   @ObservedObject var rhythm: Rhythm
+  @ObservedObject var updates: UpdateChecker
   let actions: HomeActions
   @State private var loginError: String?
   var body: some View {
@@ -1588,7 +1621,32 @@ private struct SettingsPage: View {
             (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–") + " ("
               + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–") + ")")
         }
-        Text("meme lives entirely on this Mac. No account, no network, no tracking.")
+        Toggle(isOn: $prefs.checkUpdates) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Check for updates")
+            Text("Once a day, meme asks GitHub for the newest version number. Nothing about you or your Mac is sent.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .accessibilityLabel("Check for updates")
+        .onChange(of: prefs.checkUpdates) { on in
+          if on { actions.checkUpdates() } else { updates.forget() }
+        }
+        if prefs.checkUpdates {
+          LabeledContent {
+            HStack(spacing: 8) {
+              if updates.checking { ProgressView().controlSize(.small) }
+              if updates.newest != nil {
+                Button("Download", action: actions.openUpdate)
+              }
+              Button("Check now", action: actions.checkUpdates).disabled(updates.checking)
+            }
+          } label: {
+            Text(updates.status.isEmpty ? "Not checked yet" : updates.status)
+              .foregroundStyle(.secondary)
+          }
+        }
+        Text("Apart from that check, meme lives entirely on this Mac. No account, no tracking.")
           .font(.caption).foregroundStyle(.secondary)
       } header: {
         Text("About")
