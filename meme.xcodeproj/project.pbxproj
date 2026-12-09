@@ -11,11 +11,18 @@
 		0EEBC1ADCC738B635AC5F0E7 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8C16BA6C6084D86E401ED337 /* Cocoa.framework */; };
 		121499F279E2A908C95DD608 /* EyeBreaks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2696E4AEC9F4434D2D0EB71E /* EyeBreaks.swift */; };
 		A1C0FFEE00000000000000A1 /* Care.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000A2 /* Care.swift */; };
+		A1C0FFEE00000000000000F1 /* Brain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000F2 /* Brain.swift */; };
+		A1C0FFEE00000000000000G1 /* Glass.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000G2 /* Glass.swift */; };
+		A1C0FFEE00000000000000E1 /* MemoryVoices.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000E2 /* MemoryVoices.swift */; };
+		A1C0FFEE00000000000000D1 /* Memory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000D2 /* Memory.swift */; };
+		A1C0FFEE00000000000000C1 /* Manners.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000C2 /* Manners.swift */; };
+		A1C0FFEE00000000000000B1 /* Persona.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE00000000000000B2 /* Persona.swift */; };
 		EB78469FF12B4B9DAC32B6A1 /* LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = EB78469FF12B4B9DAC32B6A2 /* LICENSE.txt */; };
 		13CCEB2CDB064D66895BD8FD /* window-seat.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 4796841C9B059F6D39AB4E27 /* window-seat.jpg */; };
 		2F4063447A049E502975934B /* World.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BDDA08BF3558907E9DA9419 /* World.swift */; };
 		C43ACBF0B1C893D066829D5F /* meme.icns in Resources */ = {isa = PBXBuildFile; fileRef = 4A61F117856878DDC4E4BD41 /* meme.icns */; };
 		CCB8C7C253D00CBFB3B0EC39 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2C6CE87394F1A36EF9FF66 /* Views.swift */; };
+		AA09C7C253D00CBFB3B0EC39 /* CompanionAnimation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA096CE87394F1A36EF9FF66 /* CompanionAnimation.swift */; };
 		CE0D69354F2B29CBF8766FDE /* Home.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF48210B6EE1D780B2503AE /* Home.swift */; };
 		E9FB2DC65C16DD119B31C044 /* Art in Resources */ = {isa = PBXBuildFile; fileRef = 86990C43DD6DEFA1058E81DD /* Art */; };
 /* End PBXBuildFile section */
@@ -23,6 +30,12 @@
 /* Begin PBXFileReference section */
 		1CF48210B6EE1D780B2503AE /* Home.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Home.swift; sourceTree = "<group>"; };
 		A1C0FFEE00000000000000A2 /* Care.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Care.swift; sourceTree = "<group>"; };
+		A1C0FFEE00000000000000F2 /* Brain.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Brain.swift; sourceTree = "<group>"; };
+		A1C0FFEE00000000000000G2 /* Glass.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Glass.swift; sourceTree = "<group>"; };
+		A1C0FFEE00000000000000E2 /* MemoryVoices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MemoryVoices.swift; sourceTree = "<group>"; };
+		A1C0FFEE00000000000000D2 /* Memory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Memory.swift; sourceTree = "<group>"; };
+		A1C0FFEE00000000000000C2 /* Manners.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Manners.swift; sourceTree = "<group>"; };
+		A1C0FFEE00000000000000B2 /* Persona.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Persona.swift; sourceTree = "<group>"; };
 		2696E4AEC9F4434D2D0EB71E /* EyeBreaks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EyeBreaks.swift; sourceTree = "<group>"; };
 		2BDDA08BF3558907E9DA9419 /* World.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = World.swift; sourceTree = "<group>"; };
 		34EFED3BACA0DFA994CFB5B2 /* main.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
@@ -34,6 +47,7 @@
 		86990C43DD6DEFA1058E81DD /* Art */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder; path = Art; sourceTree = "<group>"; };
 		8C16BA6C6084D86E401ED337 /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = System/Library/Frameworks/Cocoa.framework; sourceTree = SDKROOT; };
 		AE2C6CE87394F1A36EF9FF66 /* Views.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
+		AA096CE87394F1A36EF9FF66 /* CompanionAnimation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CompanionAnimation.swift; sourceTree = "<group>"; };
 		C48906607581D44FCA233188 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		FEA9683F8A1D13151D027664 /* README.md */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -103,8 +117,15 @@
 			children = (
 				2696E4AEC9F4434D2D0EB71E /* EyeBreaks.swift */,
 				A1C0FFEE00000000000000A2 /* Care.swift */,
+				A1C0FFEE00000000000000F2 /* Brain.swift */,
+				A1C0FFEE00000000000000G2 /* Glass.swift */,
+				A1C0FFEE00000000000000E2 /* MemoryVoices.swift */,
+				A1C0FFEE00000000000000D2 /* Memory.swift */,
+				A1C0FFEE00000000000000C2 /* Manners.swift */,
+				A1C0FFEE00000000000000B2 /* Persona.swift */,
 				1CF48210B6EE1D780B2503AE /* Home.swift */,
 				AE2C6CE87394F1A36EF9FF66 /* Views.swift */,
+				AA096CE87394F1A36EF9FF66 /* CompanionAnimation.swift */,
 				2BDDA08BF3558907E9DA9419 /* World.swift */,
 				34EFED3BACA0DFA994CFB5B2 /* main.swift */,
 			);
@@ -180,8 +201,15 @@
 			files = (
 				121499F279E2A908C95DD608 /* EyeBreaks.swift in Sources */,
 				A1C0FFEE00000000000000A1 /* Care.swift in Sources */,
+				A1C0FFEE00000000000000F1 /* Brain.swift in Sources */,
+				A1C0FFEE00000000000000G1 /* Glass.swift in Sources */,
+				A1C0FFEE00000000000000E1 /* MemoryVoices.swift in Sources */,
+				A1C0FFEE00000000000000D1 /* Memory.swift in Sources */,
+				A1C0FFEE00000000000000C1 /* Manners.swift in Sources */,
+				A1C0FFEE00000000000000B1 /* Persona.swift in Sources */,
 				CE0D69354F2B29CBF8766FDE /* Home.swift in Sources */,
 				CCB8C7C253D00CBFB3B0EC39 /* Views.swift in Sources */,
+				AA09C7C253D00CBFB3B0EC39 /* CompanionAnimation.swift in Sources */,
 				2F4063447A049E502975934B /* World.swift in Sources */,
 				083501907F556CDD6AB24BD3 /* main.swift in Sources */,
 			);
@@ -205,6 +233,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
 				PRODUCT_BUNDLE_IDENTIFIER = local.memecat.desktop;
+				OTHER_LDFLAGS = ("-weak_framework", FoundationModels);
 				PRODUCT_NAME = meme;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
@@ -226,6 +255,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
 				PRODUCT_BUNDLE_IDENTIFIER = local.memecat.desktop;
+				OTHER_LDFLAGS = ("-weak_framework", FoundationModels);
 				PRODUCT_NAME = meme;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
@@ -288,6 +318,7 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_LDFLAGS = ("-weak_framework", FoundationModels);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -345,6 +376,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
+				OTHER_LDFLAGS = ("-weak_framework", FoundationModels);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;

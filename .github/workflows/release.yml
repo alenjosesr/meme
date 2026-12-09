@@ -14,7 +14,8 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-15
+    # Liquid Glass and on-device chat need the macOS 26 SDK (Xcode 26).
+    runs-on: macos-26
     env:
       NOTARIZE: ${{ (github.event_name == 'push' && vars.MEME_NOTARIZE_RELEASES == 'true') || (github.event_name == 'workflow_dispatch' && inputs.notarize) }}
     permissions:
@@ -26,6 +27,7 @@ jobs:
       - name: Check release version
         shell: bash
         run: |
+          xcrun swiftc --version
           version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Info.plist)
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::Tag must match Info.plist (v$version)"
@@ -71,5 +73,12 @@ jobs:
           if [[ "$NOTARIZE" != true ]]; then
             notes+=" This build is ad-hoc signed. If you trust this download and macOS cannot verify meme, click Done, then go to System Settings → Privacy & Security → Security and click Open Anyway next to meme."
           fi
+          body="$RUNNER_TEMP/notes.md"
+          # Hand-written notes for this version come first, when there are any.
+          if [[ -f "docs/release-notes/$GITHUB_REF_NAME.md" ]]; then
+            cat "docs/release-notes/$GITHUB_REF_NAME.md" > "$body"
+            printf '\n' >> "$body"
+          fi
+          printf '## Install\n\n%s\n' "$notes" >> "$body"
           gh release create "$GITHUB_REF_NAME" "build/$DMG" "build/$DMG.sha256" \
-            --verify-tag --title "meme $GITHUB_REF_NAME for Apple Silicon" --notes "$notes" --generate-notes
+            --verify-tag --title "meme $GITHUB_REF_NAME for Apple Silicon" --notes-file "$body" --generate-notes

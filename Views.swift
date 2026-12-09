@@ -30,6 +30,16 @@ final class ToyView: NSView {
   var dragged: ((CGPoint) -> Void)?
   var released: ((CGPoint) -> Void)?
   var context: ((NSEvent, NSView) -> Void)?
+  /// 1.9: text dragged onto the companion.
+  var droppedText: ((String) -> Void)?
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    droppedText != nil && sender.draggingPasteboard.string(forType: .string) != nil ? .copy : []
+  }
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard let text = sender.draggingPasteboard.string(forType: .string) else { return false }
+    droppedText?(text)
+    return true
+  }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with e: NSEvent) { pressed?(NSEvent.mouseLocation) }
   override func mouseDragged(with e: NSEvent) { dragged?(NSEvent.mouseLocation) }
@@ -56,6 +66,39 @@ final class ToyView: NSView {
 final class Bubble: NSView {
   var controlsHeight: CGFloat = 0
   var line = "" { didSet { needsDisplay = true } }
+  static let font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+  /// 2.1.1: the widest a spoken line gets before it wraps. Wrapped lines are balanced, not ragged.
+  static let maxTextWidth: CGFloat = 236
+  static let padding: CGFloat = 12
+  static var paragraph: NSParagraphStyle {
+    let p = NSMutableParagraphStyle()
+    p.alignment = .center
+    p.lineBreakMode = .byWordWrapping
+    p.lineSpacing = 1
+    return p
+  }
+  static func textSize(_ line: String, width: CGFloat) -> CGSize {
+    let r = (line as NSString).boundingRect(
+      with: NSSize(width: width, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading],
+      attributes: [.font: font, .paragraphStyle: paragraph])
+    return CGSize(width: ceil(r.width), height: ceil(r.height))
+  }
+  /// The panel size for a line: one line as wide as it needs, longer lines wrapped to even lengths.
+  static func size(for line: String) -> NSSize {
+    let single = (line as NSString).size(withAttributes: [.font: font])
+    if ceil(single.width) <= maxTextWidth {
+      return NSSize(width: ceil(single.width) + padding * 2, height: 38)
+    }
+    let full = textSize(line, width: maxTextWidth)
+    // Narrow the box until one more line would be needed, so the last line isn't a lonely word.
+    var lo: CGFloat = 120, hi = maxTextWidth
+    while hi - lo > 2 {
+      let mid = (lo + hi) / 2
+      if textSize(line, width: mid).height > full.height { lo = mid } else { hi = mid }
+    }
+    let text = textSize(line, width: hi)
+    return NSSize(width: text.width + padding * 2, height: text.height + 21)
+  }
   override func draw(_ dirtyRect: NSRect) {
     NSColor.clear.set()
     bounds.fill(using: .copy)
@@ -79,12 +122,12 @@ final class Bubble: NSView {
     tip.lineWidth = 1.5
     tip.stroke()
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: ink,
+      .font: Bubble.font, .foregroundColor: ink, .paragraphStyle: Bubble.paragraph,
     ]
-    let size = (line as NSString).size(withAttributes: attributes)
-    (line as NSString).draw(
-      at: NSPoint(
-        x: (bounds.width - size.width) / 2, y: box.midY + controlsHeight / 2 - size.height / 2),
-      withAttributes: attributes)
+    let width = bounds.width - Bubble.padding * 2
+    let size = Bubble.textSize(line, width: width)
+    let text = NSRect(
+      x: Bubble.padding, y: box.midY + controlsHeight / 2 - size.height / 2, width: width, height: size.height)
+    (line as NSString).draw(with: text, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attributes)
   }
 }

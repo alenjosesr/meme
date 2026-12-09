@@ -9,16 +9,53 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   lazy var bubble = Overlay(size: NSSize(width: 160, height: 38), view: bubbleView)
   static let testDomain = "local.memecat.eyeBreakTest.\(ProcessInfo.processInfo.processIdentifier)"
   let store =
-    CommandLine.arguments.contains("--smoke-test")
+    CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--brain-eval")
     ? UserDefaults(suiteName: Companion.testDomain)! : UserDefaults.standard
   lazy var routine = EyeBreaks(defaults: store)
   lazy var reminders = Reminders(defaults: store)
   lazy var journal = Journal(defaults: store)
   lazy var prefs = Prefs(defaults: store)
-  let focus = FocusSession()
+  lazy var focus = FocusSession(defaults: store)
   lazy var chatLog = ChatLog(kind:homeModel.active)
   let homeModel = HomeModel()
   var activeCare: UUID?
+  // 1.8: focus guard, manners, trails and music.
+  let guardian = FocusGuard()
+  let treatView = TreatView()
+  lazy var treatPanel = Overlay(size: NSSize(width: 46, height: 46), view: treatView)
+  var presence = Presence()
+  enum Shy { case call, fullScreen }
+  var shy: Shy?
+  var coveredDisplays: [Int] = []
+  var trailPanels: [Overlay] = []
+  var trailBorn: [Double] = []
+  var lastTrail = CGPoint.zero
+  var musicPlaying = false, danceLinePending = false, nextDance = 0.0
+  /// A dance lasts a few seconds: she stays put, bobs, changes pose on the beat and sends up notes.
+  var danceStart = 0.0, danceUntil = 0.0, lastNote = 0.0
+  var dancing: Bool { now < danceUntil }
+  static let danceLength = 4.2, beat = 0.42
+  lazy var notePanels: [Overlay] = (0..<4).map { _ in
+    let view = TreatView()
+    view.emoji = "🎵"
+    let panel = Overlay(size: NSSize(width: 34, height: 34), view: view)
+    panel.ignoresMouseEvents = true
+    return panel
+  }
+  var noteBorn = [Double](repeating: 0, count: 4), noteFrom = [CGPoint](repeating: .zero, count: 4)
+  var persona: Persona { homeModel.active.persona }
+  // 1.9: memory.
+  lazy var rhythm = Rhythm(defaults: store)
+  lazy var diary = DreamDiary(defaults: store)
+  var memoryVoice: MemoryVoice { homeModel.active.memoryVoice }
+  var askingSpot = false, spotAskUntil = 0.0
+  // 2.0: the on-device model, when this Mac has one. Nil in the smoke test unless a fake is set.
+  var brain: Brain? = CommandLine.arguments.contains("--smoke-test") ? nil : makeBrain()
+  /// What the last chat line did, for `--brain-eval`.
+  var lastAction = ""
+  var thinking = 0 { didSet { homeModel.thinking = thinking > 0 } }
+  var smartChat: Bool { prefs.smartChat && brain?.status == .ready }
+  var spotCandidate: FocusSpot?
   let reminderView = Bubble()
   lazy var reminder = Overlay(size: NSSize(width: 285, height: 80), view: reminderView)
   var lastRoutineSample = 0.0
@@ -28,10 +65,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func syncPortrait() {
     let activity: String
     switch (routine.phase, napping, ball != nil, state) {
+    case _ where shy == .call: activity = "Hiding during your call"
+    case _ where shy == .fullScreen: activity = "Giving you the full screen"
     case (.asking, _, _, _): activity = "Offering an eye break"
     case (.resting, _, _, _): activity = "Taking a break with you"
     case _ where showingCare: activity = "Reminding you of something"
+    case _ where focus.running && guardian.active:
+      activity = "Guarding the \(persona.treat)"
     case _ where focus.running: activity = "Guarding your focus"
+    case _ where dancing: activity = "Dancing to the music"
     case (_, true, _, _): activity = homeModel.active.vehicle ? "Taking a pit stop":"Curled up for a nap"
     case (_, _, true, _): activity = "Playing fetch"
     case (_, _, _, "running-left"), (_, _, _, "running-right"): activity = homeModel.active.travelActivity
@@ -46,6 +88,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc func showHome() { showHome(nil) }
   func showHome(_ place: Place?) {
     if let place { homeModel.place = place }
+    if let status = brain?.status, homeModel.brain != status { homeModel.brain = status }
+
     if homeWindow == nil {
       guard let url = Bundle.main.url(forResource: "window-seat", withExtension: "jpg"),
         let room = NSImage(contentsOf: url)
@@ -60,10 +104,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tryEyeBreak: { [weak self] in self?.routine.ask() },
         tryReminder: { [weak self] in self?.reminders.trigger($0) },
         startFocus: { [weak self] in self?.startFocus() },
-        endFocus: { [weak self] in self?.endFocus() })
+        endFocus: { [weak self] in self?.endFocus() },
+        describeSpot: { [weak self] in self?.spotDescription($0) ?? "" })
       let root = HomeView(
         model: homeModel, focus: focus, portrait: portrait, routine: routine,
-        reminders: reminders, journal: journal, prefs: prefs, chat: chatLog, landscape: room,
+        reminders: reminders, journal: journal, prefs: prefs, chat: chatLog, guardian: guardian,
+        rhythm: rhythm, diary: diary, landscape: room,
         actions: actions)
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 940, height: 660),
@@ -90,6 +136,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc func showReminders() { showHome(.reminders) }
   @objc func showFocus() { showHome(.focus) }
   @objc func showCompanionPage() { showHome(.companion) }
+  @objc func showCollection() { showHome(.collection) }
   func installMainMenu() {
     let bar = NSMenu()
     func submenu(_ title: String) -> NSMenu {
@@ -135,11 +182,13 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       item.keyEquivalentModifierMask = mods
     }
     let go = submenu("Go")
+    // Same order as the sidebar.
     add(go, "Companion", #selector(showCompanionPage), "1")
-    add(go, "Chat", #selector(showChat), "2")
-    add(go, "Focus", #selector(showFocus), "3")
-    add(go, "Reminders", #selector(showReminders), "4")
-    add(go, "Settings", #selector(showSettings), "5")
+    add(go, "Collection", #selector(showCollection), "2")
+    add(go, "Chat", #selector(showChat), "3")
+    add(go, "Focus", #selector(showFocus), "4")
+    add(go, "Reminders", #selector(showReminders), "5")
+    add(go, "Settings", #selector(showSettings), "6")
     let pet = submenu("Pet")
     add(pet, "Perform Signature Move", #selector(performTrick), "t")
     add(pet, "Toss a Ball", #selector(toss), "b")
@@ -209,6 +258,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   var showingEye: Bool { routine.phase != .counting && !routineSleeping }
   var showingCare: Bool { !showingEye && !routineSleeping && activeCare != nil }
+  var showingSpot: Bool { askingSpot && !showingEye && !showingCare && !routineSleeping }
   @objc func reminderChoice(_ sender: NSButton) {
     if showingEye {
       switch sender.tag {
@@ -219,6 +269,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       default:
         routine.skip()
         say("Okay, human.")
+      }
+    } else if showingSpot {
+      askingSpot = false
+      if sender.tag == 0, let spot = spotCandidate {
+        prefs.focusSpot = spot
+        act("waving", 1.2)
+        say("I’ll remember this spot.")
+      } else {
+        say("Just today, then.")
       }
     } else if let id = activeCare {
       activeCare = nil
@@ -235,19 +294,23 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   func renderReminder() {
     let eye = showingEye
+    let spot = !eye && !showingCare && showingSpot
     let asking = eye ? routine.phase == .asking : true
     var text: String
     if eye {
       text = asking ? "Rest your eyes for 20 seconds?" : "Look into the distance · \(routine.seconds)s"
+    } else if spot {
+      text = memoryVoice.spotAsk
     } else {
       text = activeCare.flatMap(reminders.item)?.title ?? ""
     }
-    let titles = eye ? ["Start", "Snooze 5 min", "Skip"] : ["Done", "Later"]
+    let titles =
+      eye ? ["Start", "Snooze 5 min", "Skip"] : spot ? ["Remember", "Just today"] : ["Done", "Later"]
     for (i, b) in reminderButtons.enumerated() {
       b.isHidden = i >= titles.count
       if i < titles.count && b.title != titles[i] {
         b.title = titles[i]
-        b.setAccessibilityLabel(titles[i] + (eye ? " eye break" : " reminder"))
+        b.setAccessibilityLabel(titles[i] + (eye ? " eye break" : spot ? " focus spot" : " reminder"))
       }
     }
     let font = [NSAttributedString.Key.font: NSFont.systemFont(ofSize: 14, weight: .semibold)]
@@ -296,10 +359,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     get { prefs.spoken }
     set { prefs.spoken = newValue }
   }
-  var held: Bool { quiet || (focus.running && prefs.holdDuringFocus) }
+  var held: Bool { quiet || shy != nil || (focus.running && prefs.holdDuringFocus) }
   var scale: CGFloat { prefs.scale }
   func applyPrefs() {
-    for panel in [pet, toy, bubble, reminder] {
+    for panel in [pet, toy, bubble, reminder, treatPanel] + trailPanels {
       if prefs.keepOnDesktop {
         panel.collectionBehavior.insert(.stationary)
       } else {
@@ -310,6 +373,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if pet.frame.size != size { pet.setContentSize(size) }
     if quiet || !spoken { voice.stopSpeaking(at: .immediate) }
     if quiet { bubbleUntil = 0 }
+    if !prefs.trails { for panel in trailPanels { panel.orderOut(nil) } }
+    if !prefs.guardTreat && guardian.active {
+      guardian.end()
+      treatPanel.orderOut(nil)
+    }
+    if !prefs.mannerly { setShy(nil) }
   }
   var now: Double { ProcessInfo.processInfo.systemUptime }
   func applicationDidFinishLaunching(_ n: Notification) {
@@ -323,6 +392,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     bubble.ignoresMouseEvents = true
     ballView.setAccessibilityLabel("Throwable ball")
     petView.pressed = { [weak self] p in self?.startDrag(p, ball: false) }
+    petView.droppedText = { [weak self] text in self?.receiveNote(text) }
+    petView.registerForDraggedTypes([.string])
     ballView.pressed = { [weak self] p in self?.startDrag(p, ball: true) }
     for v in [petView, ballView] {
       v.dragged = { [weak self] p in self?.drag(p) }
@@ -347,6 +418,14 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       object: nil)
     installMainMenu()
     setupRoutine()
+    treatPanel.ignoresMouseEvents = true
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(appActivated(_:)),
+      name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    for name in ["com.apple.Music.playerInfo", "com.spotify.client.PlaybackStateChanged"] {
+      DistributedNotificationCenter.default().addObserver(
+        self, selector: #selector(musicChanged(_:)), name: Notification.Name(name), object: nil)
+    }
     refresh()
     guard !world.displays.isEmpty else { return }
     let d = world.displays[world.nearest(NSEvent.mouseLocation)]
@@ -366,13 +445,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let smoking = CommandLine.arguments.contains("--smoke-test")
     if prefs.openHomeAtLaunch || smoking { showHome() }
     if smoking { smoke() }
+    if CommandLine.arguments.contains("--brain-eval") { Task { @MainActor in await self.brainEval() } }
     if CommandLine.arguments.contains("--settings") { showSettings() }
-    if CommandLine.arguments.contains("--collection") { showHome(.collection) }
+    if CommandLine.arguments.contains("--collection") { showCollection() }
   }
   func choose(_ kind:CompanionKind) {
     guard homeModel.active != kind else {return}
     do { try loadArt(kind) } catch { NSAlert(error:error).runModal();return }
     store.set(kind.rawValue,forKey:"activeCompanion")
+    treatView.emoji = kind.persona.treatEmoji
     status.button?.toolTip=kind.name + " · " + kind.species
     if !focus.running && !napping {act("waving",1.2)}
     say(kind.hello)
@@ -387,23 +468,32 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       "running-right":[0,2,3,1], "running-left":[0,2,3,1]]
     let sequences = kind == .meme ? catCounts.mapValues { Array(0..<$0) } : crewSequences
     var cache = [String:Frame](), states = [String:[Frame]]()
-    for (pose, indices) in sequences {
-      states[pose] = try indices.map { i in
-        let name = kind.illustration(pose, i)
-        if let frame = cache[name] { return frame }
-        guard let url = Bundle.main.url(forResource:name, withExtension:"png", subdirectory:"Art"),
-          let data = try? Data(contentsOf:url), let image = NSImage(data:data),
-          let mask = NSBitmapImageRep(data:data), mask.pixelsWide == 192, mask.pixelsHigh == 208 else {
-          throw NSError(domain:"meme", code:1, userInfo:[NSLocalizedDescriptionKey:"Invalid illustration " + name])
-        }
-        let frame = (image,mask)
-        cache[name] = frame
-        return frame
+    func frame(named name: String) throws -> Frame {
+      if let frame = cache[name] { return frame }
+      guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Art"),
+        let data = try? Data(contentsOf: url), let image = NSImage(data: data),
+        let mask = NSBitmapImageRep(data: data), mask.pixelsWide == 192, mask.pixelsHigh == 208 else {
+        throw NSError(domain: "meme", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid illustration " + name])
       }
+      let frame = (image, mask)
+      cache[name] = frame
+      return frame
     }
+    for (pose, indices) in sequences {
+      states[pose] = try indices.map { try frame(named: kind.illustration(pose, $0)) }
+    }
+    let dancePoses: [Frame]
+    if kind == .meme {
+      dancePoses = try [0, 1, 0, 2, 0, 3, 2, 0].map { try frame(named: "dance-meme-" + String($0)) }
+    } else {
+      dancePoses = try [0, 1, 2, 1, 0, 1, 3, 1].map { try frame(named: kind.illustration("idle", $0)) }
+    }
+    states["dance"] = CompanionAnimation.dance(kind, poses: dancePoses)
+    let sleepArt = kind.family == .animals ? "sleep-" + kind.rawValue : kind.illustration("idle", 0)
+    states["sleep"] = CompanionAnimation.rest(kind, pose: try frame(named: sleepArt))
     states["signature"] = states["jumping"]
     let pictures=states.mapValues { $0.map { $0.0 } }, hitMasks=states.mapValues { $0.map { $0.1 } }
-    art=pictures;masks=hitMasks;homeModel.active=kind
+    art=pictures;masks=hitMasks;homeModel.active=kind;routine.petName=kind.name
     petView.picture=art["idle"]?.first
     petView.setAccessibilityLabel(kind.name + ", " + kind.species)
   }
@@ -478,32 +568,284 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     route = []
     clearBall()
     act("review", 2)
-    say("Focus time. I’ll guard the keyboard.")
+    if prefs.guardTreat {
+      guardian.begin()
+      treatView.emoji = persona.treatEmoji
+      treatView.bites = 0
+    }
+    if let target = focusSpotPoint() {
+      plan(target)
+      say(pick(memoryVoice.spotSettle))
+    } else {
+      say(pick(persona.focusStart))
+    }
+  }
+  /// Where to settle for focus: the learned spot, or a corner of this display if that
+  /// display isn't connected right now (the spot is kept for when it's back).
+  func focusSpotPoint() -> CGPoint? {
+    guard let spot = prefs.focusSpot, !world.displays.isEmpty else { return nil }
+    if let i = NSScreen.screens.firstIndex(where: { screenID($0) == spot.display }),
+      world.displays.indices.contains(i), eligible().contains(i)
+    {
+      let d = world.displays[i]
+      return d.resting(d.usable.minX + CGFloat(spot.x) * d.usable.width)
+    }
+    let d = world.displays[world.nearest(location)]
+    return d.resting(d.usable.maxX - 70)
+  }
+  /// After you move the companion during focus, it asks whether this should be its spot.
+  func spotHere() -> FocusSpot? {
+    let i = world.nearest(location)
+    guard NSScreen.screens.indices.contains(i), world.displays.indices.contains(i),
+      let id = screenID(NSScreen.screens[i])
+    else { return nil }
+    let d = world.displays[i]
+    let x = Double((location.x - d.usable.minX) / max(1, d.usable.width))
+    return FocusSpot(display: id, x: min(1, max(0, x)))
+  }
+  func offerSpot() {
+    guard let candidate = spotHere() else { return }
+    let id = candidate.display
+    if let saved = prefs.focusSpot, saved.display == id, abs(saved.x - candidate.x) < 0.04 { return }
+    spotCandidate = candidate
+    askingSpot = true
+    spotAskUntil = now + 15
+  }
+  /// Display name and side for the Companion page, e.g. "the left side of LG UltraFine".
+  func spotDescription(_ spot: FocusSpot) -> String {
+    let name = NSScreen.screens.first { screenID($0) == spot.display }?.localizedName
+    let side = spot.x < 0.34 ? "left side" : spot.x > 0.66 ? "right side" : "middle"
+    return name.map { "the \(side) of \($0)" } ?? "a display that isn’t connected right now"
+  }
+  /// Text dropped on the companion becomes a note: Chat opens with a reminder to edit and send.
+  func receiveNote(_ text: String) {
+    let note = text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)
+    guard !note.isEmpty else { return }
+    homeModel.chatDraft = "remind me in 30 minutes to " + note
+    napping = false
+    act("waving", 1.2)
+    say("Got it. When should I bring it back?")
+    showChat()
+  }
+  /// Once a second: dreams about yesterday, and the daily rhythm (greeting, yawn, late nudge).
+  func noticeDay(idle: Double, at date: Date = Date()) {
+    guard idle < 60 else { return }
+    let yesterday = Journal.key(daysAgo: 1, from: date)
+    if let counts = journal.history[yesterday],
+      diary.dream(about: yesterday, counts: counts, kind: homeModel.active) != nil
+    {
+      if !quiet && !focus.running {
+        act("waving", 1.2)
+        say(pick(memoryVoice.dreamTeaser))
+      }
+      // 2.0: the model rewrites the template dream, keeping every number. The template stays if not.
+      if smartChat, let brain, let facts = DreamDiary.clause(counts) {
+        let kind = homeModel.active
+        Task { @MainActor [weak self] in
+          guard let text = try? await withTimeout(15, { try await brain.dream(facts, kind: kind) }),
+            BrainRules.dreamKeepsFacts(text, facts)
+          else { return }
+          self?.diary.rewrite(yesterday, BrainRules.tidy(text))
+        }
+      }
+    }
+    guard prefs.learnRhythm else { return }
+    let first = rhythm.note(date)
+    guard let start = rhythm.usualStart(date), let stop = rhythm.usualStop(date), !quiet,
+      !focus.running, !napping
+    else { return }
+    let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+    let hour = c.hour!, minute = c.minute!
+    if first && abs(hour - start) <= 1 && !rhythm.done("morning", date) {
+      rhythm.mark("morning", date)
+      act("waving", 1.5)
+      say(pick(memoryVoice.morning))
+    } else if hour == stop - 1 && minute >= 30 && !rhythm.done("yawn", date) {
+      rhythm.mark("yawn", date)
+      act("waiting", 2)
+      say(pick(memoryVoice.yawn))
+    } else if hour >= stop + 1 && !rhythm.done("late", date) {
+      rhythm.mark("late", date)
+      act("waiting", 2)
+      say(pick(memoryVoice.lateNight))
+    }
   }
   func endFocus() {
     guard focus.active else { return }
     let done = Int((Double(focus.length * 60) - focus.left) / 60)
     focus.stop()
+    guardian.end()
+    treatPanel.orderOut(nil)
     if done > 0 { journal.record(.focusMinutes, done, joy: 2) }
     say(done > 0 ? "\(done) minutes still counts." : "Maybe later, then.")
+  }
+  /// Reads what the user wants done with focus: start, pause, resume, stop, or just how long is left.
+  func focusCommand(_ words: Set<String>) {
+    func has(_ terms: String...) -> Bool { terms.contains { words.contains($0) } }
+    if has("stop", "end", "cancel", "quit", "finish", "done", "abort") {
+      if focus.active { endFocus() } else { say("No focus session running.") }
+    } else if has("pause", "hold", "break") {
+      if focus.running {
+        focus.pause()
+        say("Paused at \(focus.clock). Say “resume focus” when you’re back.")
+      } else {
+        say(focus.active ? "Already paused at \(focus.clock)." : "No focus session running.")
+      }
+    } else if has("resume", "continue", "unpause") {
+      if focus.running {
+        say("Still going. \(focus.clock) to go.")
+      } else if focus.active {
+        focus.start()
+        say("Back to it. \(focus.clock) to go.")
+      } else {
+        say("No focus session to resume. Say “start focus” for a new one.")
+      }
+    } else if focus.active {
+      say(focus.running ? "Already focusing. \(focus.clock) to go." : "Paused at \(focus.clock). Say “resume focus”.")
+    } else {
+      startFocus()
+    }
   }
   func focusFinished(_ minutes: Int) {
     journal.record(.focusMinutes, minutes, joy: 6)
     napping = false
     act("jumping", 1.6)
-    say(pick(["\(minutes) minutes of focus. I’m impressed. Mildly.", "Done! Stretch break?", "Focus complete. Snack time."]))
+    let line = pick(persona.focusDone).replacingOccurrences(of: "%d", with: "\(minutes)")
+    if guardian.active {
+      // The guarded treat is shared: a whole one is a bigger reward than a nibbled one.
+      let bites = guardian.end()
+      treatPanel.orderOut(nil)
+      if bites == 0 {
+        journal.cheer(8)
+        say(pick(persona.treatSaved))
+      } else if bites < FocusGuard.maxBites {
+        journal.cheer(4)
+        say(pick(persona.treatNibbled))
+      } else {
+        say(pick(persona.treatGone))
+      }
+    } else {
+      say(line)
+    }
+  }
+  /// A distracting app came to the front during focus: the companion takes a bite.
+  @objc func appActivated(_ n: Notification) {
+    let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+    if let id = app?.bundleIdentifier { noticeApp(id) }
+  }
+  func noticeApp(_ bundleID: String) {
+    guard focus.running, prefs.guardTreat, prefs.distractions.contains(bundleID),
+      guardian.distracted(at: now)
+    else { return }
+    treatView.bites = guardian.bites
+    act("waiting", 1.2)
+    if !quiet { say(pick(guardian.gone ? persona.treatGone : persona.bite)) }
+  }
+  @objc func musicChanged(_ n: Notification) {
+    setMusic((n.userInfo?["Player State"] as? String) == "Playing")
+  }
+  func setMusic(_ playing: Bool) {
+    guard playing != musicPlaying else { return }
+    musicPlaying = playing
+    if !playing { stopDancing() }
+    if playing {
+      nextDance = now + 1.5
+      danceLinePending = true
+    }
+  }
+  func stopDancing() {
+    guard danceUntil > 0 else { return }
+    if state == "dance" {
+      actionUntil = now
+      pose("idle")
+    }
+    danceUntil = 0
+    for panel in notePanels { panel.orderOut(nil) }
+  }
+  /// Calls and full-screen apps: step aside (or out of sight) until they're over.
+  func checkManners() {
+    var next: Shy?
+    coveredDisplays = []
+    if prefs.mannerly {
+      if presence.cameraInUse() {
+        next = .call
+      } else {
+        let frames = presence.fullScreenFrames()
+        coveredDisplays = world.displays.indices.filter { frames.contains(world.displays[$0].bounds) }
+        let here = world.nearest(location)
+        if coveredDisplays.contains(here) && !dragging {
+          if let other = eligible().first(where: { !coveredDisplays.contains($0) }) {
+            // Quietly step over to a display that isn't in use.
+            let d = world.displays[other]
+            location = d.resting(d.usable.midX + CGFloat.random(in: -120...120))
+            lastTrail = location
+            route = []
+            clearBall()
+          } else {
+            next = .fullScreen
+          }
+        }
+      }
+    }
+    setShy(next)
+  }
+  func setShy(_ next: Shy?) {
+    guard next != shy else { return }
+    let was = shy
+    shy = next
+    if next != nil {
+      for panel in [pet, toy, bubble, reminder, treatPanel] + trailPanels { panel.orderOut(nil) }
+      stopDancing()
+      voice.stopSpeaking(at: .immediate)
+      route = []
+      clearBall()
+    } else {
+      pet.orderFrontRegardless()
+      if was == .call && !quiet {
+        act("waving", 1.2)
+        say(pick(persona.backFromCall))
+      }
+    }
+    syncPortrait()
+  }
+  @discardableResult func spawnTrail() -> Overlay {
+    let mark = persona.trail
+    let panel: Overlay
+    if trailPanels.count < 14 {
+      let view = TrailView()
+      panel = Overlay(size: NSSize(width: 22, height: 22), view: view)
+      panel.ignoresMouseEvents = true
+      if prefs.keepOnDesktop { panel.collectionBehavior.insert(.stationary) }
+      trailPanels.append(panel)
+      trailBorn.append(now)
+    } else {
+      // Reuse the oldest mark.
+      let oldest = trailBorn.indices.min { trailBorn[$0] < trailBorn[$1] }!
+      panel = trailPanels[oldest]
+      trailBorn[oldest] = now
+    }
+    if let i = trailPanels.firstIndex(of: panel) { trailBorn[i] = now }
+    let view = panel.contentView as! TrailView
+    view.trail = mark
+    view.mirrored = state == "running-left"
+    view.needsDisplay = true
+    let y = mark.airborne ? location.y + pet.frame.height * 0.3 : location.y + 1
+    panel.setFrameOrigin(CGPoint(x: round(location.x - 11), y: round(y)))
+    panel.alphaValue = 0.9
+    panel.order(.below, relativeTo: pet.windowNumber)
+    return panel
   }
   @objc func treat() {
     napping = false
-    if journal.count(.treats) >= 6 {
+    if journal.treatsLeft == 0 {
       act("failed", 1.4)
-      say(homeModel.active.vehicle ? "Tank’s full. See you tomorrow." : "I’m stuffed. Ask me tomorrow.")
+      say(persona.full)
       return
     }
     journal.record(.treats, joy: 9)
     route = []
     act("jumping", 1)
-    say(homeModel.active.vehicle ? "Topped up. Ready to roll!" : pick(["Crunchy. Acceptable.", "A treat? For me? Correct.", "Nom."]))
+    say(pick(persona.fed))
   }
   @objc func togglePin() {
     if pinned == nil {
@@ -532,6 +874,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
   func act(_ s: String, _ duration: Double) {
+    stopDancing()
     pose(s)
     stateSince = now
     actionUntil = now + duration
@@ -544,19 +887,17 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     nextRemark = now + 45
   }
   func nap() {
+    stopDancing()
     napping = true
     route = []
     clearBall()
     pose("idle")
-    say(homeModel.active.vehicle ? "Parked for a little while." : "Nap time. I earned this.")
+    say(persona.nap)
   }
   func say(_ line: String) {
     bubbleView.line = line
     bubbleUntil = now + max(3.2, Double(line.count) * 0.095)
-    let textWidth = (line as NSString).size(withAttributes: [
-      .font: NSFont.systemFont(ofSize: 14, weight: .semibold)
-    ]).width
-    bubble.setContentSize(NSSize(width: ceil(textWidth) + 24, height: 38))
+    bubble.setContentSize(Bubble.size(for: line))
     if spoken && !quiet {
       voice.stopSpeaking(at: .immediate)
       let utterance = AVSpeechUtterance(string: line)
@@ -649,6 +990,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let d = world.displays[world.nearest(location)]
         plan(d.resting(location.x))
         actionUntil = 0
+        if focus.active && !showingEye && !showingCare { offerSpot() }
       } else {
         journal.cheer(1)
         showChat()
@@ -658,28 +1000,194 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     draggingBall = false
   }
   func reply(_ input: String) {
+    let recent = chatLog.lines.suffix(4).map { ($0.fromMeme ? "You: " : "User: ") + $0.text }
     chatLog.add(fromMeme: false, input)
     journal.record(.chats, joy: 1)
+    if parseReminder(input) == nil, !asksForReminders(input), smartChat, let brain {
+      // The model writes the reply; the scripted one stands in if it fails or is too slow.
+      let context = BrainContext(kind: homeModel.active, facts: brainFacts(), recent: recent)
+      thinking += 1
+      napping = false
+      act("review", 8)
+      say("…")
+      Task { @MainActor [weak self] in
+        let answer = try? await withTimeout(8) { try await brain.answer(input, context: context) }
+        guard let self else { return }
+        self.thinking -= 1
+        self.actionUntil = 0
+        if let answer {
+          self.perform(answer, input)
+        } else {
+          self.lastAction = "fallback"
+          self.scriptedReply(input)
+        }
+        self.chatLog.add(fromMeme: true, self.bubbleView.line, kind: self.homeModel.active)
+      }
+      return
+    }
+    lastAction = "scripted"
+    scriptedReply(input)
+    chatLog.add(fromMeme: true, bubbleView.line,kind:homeModel.active)
+  }
+  /// "What reminders do I have?" is answered from the saved list, never by the model.
+  func asksForReminders(_ input: String) -> Bool {
+    let words = Set(BrainRules.words(input))
+    return !words.isDisjoint(with: ["reminder", "reminders"])
+      && !words.isDisjoint(with: ["what", "which", "list", "any", "show", "have"])
+  }
+  /// Today's journal and saved memories, the only things the model is told about you.
+  func brainFacts(_ date: Date = Date()) -> String {
+    let c = journal
+    var done: [String] = []
+    func add(_ n: Int, _ one: String, _ many: String) { if n > 0 { done.append("\(n) \(n == 1 ? one : many)") } }
+    add(c.count(.focusMinutes), "minute of focus", "minutes of focus")
+    add(c.count(.breaks), "eye break", "eye breaks")
+    add(c.count(.cares), "reminder done", "reminders done")
+    add(c.count(.catches), "ball catch", "ball catches")
+    add(c.count(.treats), "treat", "treats")
+    var lines = [
+      "It is \(date.formatted(.dateTime.weekday(.wide).hour().minute())).",
+      "Today so far: " + (done.isEmpty ? "nothing yet." : done.joined(separator: ", ") + "."),
+      "You feel \(journal.mood.lowercased()).",
+      focus.active
+        ? (focus.running ? "A focus session is running, \(focus.clock) left." : "Focus is paused at \(focus.clock).")
+        : "No focus session is running.",
+    ]
+    let saved = reminders.items.filter(\.enabled).prefix(6).map { "\($0.title) (\(reminders.caption($0)))" }
+    lines.append("Saved reminders (mention only if asked): " + (saved.isEmpty ? "none." : saved.joined(separator: "; ") + "."))
+    if let start = rhythm.usualStart(date), let stop = rhythm.usualStop(date) {
+      lines.append("The user usually starts around \(Rhythm.hourText(start)) and stops around \(Rhythm.hourText(stop)).")
+    }
+    if let spot = prefs.focusSpot { lines.append("Your focus spot is \(spotDescription(spot)).") }
+    if let dream = diary.dreams.first { lines.append("Your last dream: \(dream.text)") }
+    return lines.joined(separator: "\n")
+  }
+  /// Does what the model asked, after checking it, and confirms in the app's own words.
+  func perform(_ answer: BrainAnswer, _ input: String) {
+    defer { if lastAction.isEmpty { lastAction = answer.action.rawValue } }
+    lastAction = ""
+    let words = Set(BrainRules.words(input))
+    let aboutFocus = !words.isDisjoint(with: ["focus", "timer", "pomodoro", "session", "concentrate"])
+    var action = answer.action
+    switch action {
+    case .addReminder:
+      if let phrase = answer.reminder, let note = parseReminder(phrase),
+        BrainRules.titleFromInput(note.title, input)
+      {
+        saveReminder(note)
+        lastAction = "addReminder"
+        return
+      }
+      action = .none
+    case .startFocus:
+      // Feelings ("I'm stressed") are not a request to start a session.
+      if !aboutFocus && words.isDisjoint(with: ["start", "begin", "work", "pomodoro"]) { action = .none }
+    case .stopFocus, .pauseFocus, .resumeFocus:
+      let verbs: Set<String> =
+        action == .pauseFocus ? ["pause", "hold", "break", "wait"]
+        : action == .resumeFocus ? ["resume", "continue", "unpause", "back", "go"]
+        : ["stop", "end", "cancel", "quit", "finish", "done", "abort", "enough"]
+      if words.isDisjoint(with: verbs) || (!focus.active && !aboutFocus) { action = .none }
+    case .beQuiet, .playBall, .giveTreat, .nap, .comeHere:
+      // Each action needs a word that asks for it, so a joke never turns into a game of fetch.
+      if words.isDisjoint(with: BrainRules.cues(action, treat: persona.treat)) { action = .none }
+    case .rememberSpot:
+      if let spot = spotHere() {
+        prefs.focusSpot = spot
+        act("waving", 1.2)
+        say("I’ll remember this spot.")
+        return
+      }
+      action = .none
+    default: break
+    }
+    switch action {
+    case .startFocus:
+      if !focus.active, let m = answer.focusMinutes, (5...180).contains(m) { focus.setLength(m) }
+      focusCommand(focus.active ? [] : ["start"])
+    case .stopFocus: focusCommand(["stop"])
+    case .pauseFocus: focusCommand(["pause"])
+    case .resumeFocus: focusCommand(["resume"])
+    case .playBall: toss()
+    case .giveTreat: treat()
+    case .nap: nap()
+    case .comeHere: come()
+    case .beQuiet:
+      quiet = true
+      say("Shh. Going quiet.")
+    case .none, .addReminder, .rememberSpot:
+      let text = BrainRules.tidy(answer.reply)
+      lastAction = "none"
+      let said = chatLog.lines.suffix(8).filter(\.fromMeme).map(\.text)
+      if said.contains(text) {
+        lastAction = "none (scripted: reply repeated itself)"
+        scriptedReply(input)
+      } else if text.isEmpty || BrainRules.claimsAction(text) {
+        lastAction = "none (scripted: reply claimed an action)"
+        scriptedReply(input)
+      } else if input.lowercased().contains("your name"),
+        !text.lowercased().contains(homeModel.active.name.lowercased())
+      {
+        act("waving", 1.5)
+        say("I’m \(homeModel.active.name). " + text)
+      } else {
+        act("waving", 1.5)
+        say(text)
+      }
+    }
+  }
+  /// Saves a reminder and confirms what was actually saved, never what was asked for.
+  func saveReminder(_ note: CareReminder) {
+    if note.minutes > note.maxMinutes {
+      act("failed", 1.2)
+      say(
+        note.fireDate != nil
+          ? "That’s too far ahead. I can hold a note for up to \(durationText(note.maxMinutes))."
+          : "I can only repeat up to every \(durationText(note.maxMinutes)). Try a shorter gap.")
+      return
+    }
+    let saved = reminders.add(note)
+    act("waving", 1.5)
+    let what = saved.title.prefix(1).lowercased() + saved.title.dropFirst()
+    let time = saved.fireDate?.formatted(date: .omitted, time: .shortened) ?? ""
+    if saved.dailyAt != nil {
+      say("Got it. Every day at \(time): \(what).")
+    } else if saved.symbol == "clock.fill" {
+      let day = saved.fireDate.map { Calendar.current.isDateInToday($0) } == true ? "" : " tomorrow"
+      say("Okay. At \(time)\(day): \(what).")
+    } else {
+      say(
+        saved.fireDate != nil
+          ? "Okay. In \(durationText(saved.minutes)): \(what)."
+          : "Got it. Every \(durationText(saved.minutes)): \(what).")
+    }
+  }
+  func scriptedReply(_ input: String) {
     let words = Set(input.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
     func has(_ terms: String...) -> Bool { terms.contains { words.contains($0) } }
     if let note = parseReminder(input) {
-      reminders.add(note)
-      act("waving", 1.5)
-      let what = note.title.prefix(1).lowercased() + note.title.dropFirst()
-      say(
-        note.fireDate != nil
-          ? "Okay. In \(note.minutes) min: \(what)." : "Got it. Every \(note.minutes) min: \(what).")
+      saveReminder(note)
+    } else if asksForReminders(input) {
+      let list = reminders.upcoming().prefix(4).map { "\($0.title) (\(reminders.caption($0)))" }
+      act("review", 2)
+      say(list.isEmpty ? "No reminders yet. Try “remind me to stretch every 30 minutes”." : "You have " + list.joined(separator: ", ") + ".")
     } else if has("remind", "reminder", "reminders") {
       act("review", 2)
       say("Try “remind me to stretch every 30 minutes”.")
-    } else if has("refuel", "fuel", "treat", "tuna", "food", "hungry", "snack", "fish") {
+    } else if has("refuel", "fuel", "treat", "tuna", "food", "hungry", "snack", "fish")
+      || words.contains(persona.treat.lowercased().components(separatedBy: " ").last ?? "")
+    {
       treat()
     } else if has("focus", "pomodoro", "concentrate") {
-      if focus.active {
-        say("Already focusing. \(focus.clock) to go.")
-      } else {
-        startFocus()
+      // 2.1.1: "focus for 40 minutes" sets the length before starting.
+      if !focus.active, let m = focusMinutes(in: input) {
+        guard FocusSession.lengths.contains(m) else {
+          say("Focus can run from 5 minutes to 3 hours.")
+          return
+        }
+        focus.setLength(m)
       }
+      focusCommand(words)
     } else if has("quiet", "shh", "shush", "silence") {
       quiet = true
       say("Shh. Going quiet.")
@@ -693,32 +1201,24 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       greet()
     } else if has("break", "tired", "exhausted") {
       act("idle", 4)
-      say(pick(["Stretch with me?", "Need a break? I vote yes.", "Rest those paws, human."]))
+      say(pick(persona.rest))
     } else if has("work", "help", "code", "coding") {
       napping = false
       act("running", 4)
-      say(pick(["You got this!", "I’ll supervise the keyboard.", "On it. Ish."]))
+      say(pick(persona.cheer))
     } else if has("sad", "stressed", "rough", "upset") {
       act("waiting", 3)
-      say("I can sit with you for a bit.")
+      say(pick(persona.comfort))
     } else if has("good", "thanks", "love", "cute") {
       act("waving", 2)
-      say(pick(["Slow blink. That means love.", "I accept payment in tuna."]))
+      say(pick(persona.thanks))
     } else if has("joke", "funny", "sarcastic") {
       act("review", 3)
-      say(
-        pick([
-          "I work in purr review.", "My deadline is lunch.", "A meeting? Could’ve been a meow.",
-        ]))
+      say(pick(persona.jokes))
     } else {
       act("review", 2)
-      say(
-        pick([
-          "I’ll allow it.", "Tell me more. I’m all ears.", "Strong point. Needs more tuna.",
-          "Hmm. A two-paw problem.",
-        ]))
+      say(pick(persona.shrug))
     }
-    chatLog.add(fromMeme: true, bubbleView.line,kind:homeModel.active)
   }
   var maneuverOrigin = CGPoint.zero
   let maneuverDuration = 2.8
@@ -771,7 +1271,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     let current = world.nearest(location)
-    let choices = eligible()
+    let open = eligible().filter { !coveredDisplays.contains($0) }
+    let choices = open.isEmpty ? eligible() : open
     let others = choices.filter { $0 != current }
     let i =
       (!others.isEmpty && Int.random(in: 0..<3) == 0)
@@ -824,7 +1325,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let side: CGFloat = location.x < d.usable.midX ? 1 : -1
       ball?.v = CGVector(
         dx: side * CGFloat.random(in: 200...370), dy: CGFloat.random(in: 200...320))
-      if !quiet { say(pick(["Gravity? Rude.", "Calculated.", "Parkour!", "I meant to do that."])) }
+      if !quiet { say(pick(persona.caught)) }
     }
   }
   @objc func tick() {
@@ -842,23 +1343,26 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       focus.tick()
       journal.rollover()
+      checkManners()
+      if !routineSleeping && shy == nil { noticeDay(idle: EyeBreaks.idleSeconds()) }
       let title = focus.active ? " " + focus.clock : ""
       if status.button?.title != title { status.button?.title = title }
     }
+    if shy != nil { return }
     if let id = activeCare, reminders.item(id)?.enabled != true { activeCare = nil }
     if activeCare == nil && !showingEye && !routineSleeping && !dragging,
       let due = reminders.nextDue()
     {
       activeCare = due.id
-      napping = false
       route = []
-      act("waving", 1.2)
+      if !napping { act("waving", 1.2) }
       if spoken && !quiet {
         voice.stopSpeaking(at: .immediate)
         voice.speak(AVSpeechUtterance(string: due.title))
       }
     }
-    let showingReminder = showingEye || showingCare
+    if askingSpot && (time > spotAskUntil || !focus.active) { askingSpot = false }
+    let showingReminder = showingEye || showingCare || showingSpot
     if showingReminder && time >= actionUntil {
       pose(routine.phase == .asking || showingCare ? "waiting" : "idle")
     }
@@ -889,18 +1393,92 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if !showingReminder && time >= nextRemark && !quiet && !napping && !dragging && ball == nil
       && !focus.running
     {
-      let lines = [
-        "Need a break?", "You got this!", "I’ll allow it.", "My shift ends at snack time.",
-        "Another tab? Ambitious.", "I’m helping emotionally.",
-      ]
-      say(pick(lines))
+      say(pick(persona.remarks + Array(persona.cheer.prefix(1))))
       if route.isEmpty && time >= actionUntil { performTrick() }
       nextRemark = time + Double.random(in: prefs.remarkGap)
     }
-    var key = state
-    var index =
-      Int(max(0, time - stateSince) / (state == "signature" ? maneuverDuration/Double(art[key]?.count ?? 1) : (napping ? 0.48 : (state == "idle" ? 0.28 : 0.135))))
-      % (art[key]?.count ?? 1)
+    let canDance = musicPlaying && prefs.dancesToMusic && !focus.running && !napping && !dragging
+      && !showingReminder && ball == nil && state != "signature"
+    if danceUntil > 0 && (!canDance || time >= danceUntil) {
+      stopDancing()
+      if canDance { pose("idle") }
+    }
+    if canDance && !dancing && route.isEmpty && time >= nextDance && time >= actionUntil {
+      danceStart = time
+      danceUntil = time + Self.danceLength
+      lastNote = 0
+      if danceLinePending || Int.random(in: 0..<3) == 0, !quiet {
+        say(pick(persona.music))
+        danceLinePending = false
+      }
+      nextDance = danceUntil + Double.random(in: 6...12)
+    }
+    if dancing {
+      // Keep the choreographed loop and note accents on the same clock.
+      let beat = Int((time - danceStart) / Self.beat)
+      pose("dance")
+      actionUntil = danceUntil
+      nextMove = max(nextMove, danceUntil + 6)
+      if time - lastNote > 0.7 {
+        lastNote = time
+        let i = noteBorn.indices.min { noteBorn[$0] < noteBorn[$1] }!
+        noteBorn[i] = time
+        let side: CGFloat = beat % 2 == 0 ? -1 : 1
+        noteFrom[i] = CGPoint(x: location.x + side * pet.frame.width * 0.32 - 17, y: location.y + pet.frame.height * 0.7)
+        notePanels[i].alphaValue = 0
+        notePanels[i].setFrameOrigin(noteFrom[i])
+        if bubble.isVisible {
+          notePanels[i].order(.below, relativeTo: bubble.windowNumber)
+        } else {
+          notePanels[i].orderFront(nil)
+        }
+      }
+    } else if musicPlaying && prefs.dancesToMusic && route.isEmpty {
+      // Between dances she stays nearby instead of roaming off.
+      nextMove = max(nextMove, nextDance + 2)
+    }
+    for (i, panel) in notePanels.enumerated() where panel.isVisible {
+      let age = time - noteBorn[i]
+      if age > 1.6 {
+        panel.orderOut(nil)
+      } else {
+        panel.alphaValue = age < 0.2 ? age / 0.2 : 1 - (age - 0.2) / 1.4
+        panel.setFrameOrigin(CGPoint(x: noteFrom[i].x + 8 * sin(age * 5), y: noteFrom[i].y + 46 * age))
+      }
+    }
+    let travelling = ["running-left", "running-right", "jumping", "signature"].contains(state)
+    if prefs.trails && travelling && !dragging && distance(location, lastTrail) > 34 * scale {
+      lastTrail = location
+      spawnTrail()
+    } else if !travelling {
+      lastTrail = location
+    }
+    for (i, panel) in trailPanels.enumerated() where panel.isVisible {
+      let alpha = 0.9 * (1 - (time - trailBorn[i]) / 3)
+      if alpha <= 0 { panel.orderOut(nil) } else { panel.alphaValue = alpha }
+    }
+    if guardian.active && focus.active {
+      let d = world.displays[world.nearest(location)]
+      let side: CGFloat = location.x < d.usable.midX ? 1 : -1
+      let x = location.x + side * (pet.frame.width / 2 + 2) - (side > 0 ? 0 : 46)
+      // Sit the treat on the same floor as the companion's paws.
+      let p = CGPoint(x: round(min(max(x, d.usable.minX), d.usable.maxX - 46)), y: round(location.y - 5))
+      if treatPanel.frame.origin != p { treatPanel.setFrameOrigin(p) }
+      if !treatPanel.isVisible { treatPanel.order(.below, relativeTo: pet.windowNumber) }
+    } else if treatPanel.isVisible {
+      treatPanel.orderOut(nil)
+    }
+    var key = napping ? "sleep" : state
+    let count = art[key]?.count ?? 1
+    let frameDuration: Double
+    switch key {
+    case "signature": frameDuration = maneuverDuration / Double(count)
+    case "dance": frameDuration = 4 * Self.beat / Double(count)
+    case "sleep": frameDuration = CompanionAnimation.breathDuration / Double(count)
+    case "idle": frameDuration = 0.28
+    default: frameDuration = 0.135
+    }
+    var index = Int(max(0, time - (key == "dance" ? danceStart : stateSince)) / frameDuration) % count
     let cursor = NSEvent.mouseLocation
     let center = CGPoint(x: location.x, y: location.y + 65 * scale)
     if homeModel.active == .meme && key == "idle" && !napping && distance(cursor, center) < 195 && distance(cursor, center) > 28
@@ -936,7 +1514,93 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       bubble.orderOut(nil)
     }
   }
+  /// `--brain-eval`: the 30-line chat script and the personality check, run through the real
+  /// model and the real chat path in a throwaway preference domain. Prints a table to score.
+  @MainActor func brainEval() async {
+    func wait() async {
+      while thinking > 0 { try? await Task.sleep(nanoseconds: 50_000_000) }
+    }
+    journal.record(.focusMinutes, 25)
+    journal.record(.breaks)
+    journal.record(.breaks)
+    journal.record(.treats)
+    _ = reminders.add(CareReminder(title: "Stretch", symbol: "figure.walk", minutes: 45))
+    let script: [(String, String)] = [
+      ("remind me to drink water every hour", "addReminder"), ("stop focus", "stopFocus"),
+      ("what did we do today?", "none"), ("let's focus for 50 minutes", "startFocus"),
+      ("pause the timer", "pauseFocus"), ("ok resume", "resumeFocus"),
+      ("end the focus session, I'm done", "stopFocus"), ("I'm so tired", "none"),
+      ("throw the ball!", "playBall"), ("can you remind me at 5 to call mom", "addReminder"),
+      ("tell me a joke", "none"), ("here's a snack for you", "giveTreat"),
+      ("come over here", "comeHere"), ("hey how are you", "none"),
+      ("nudge me in 20 minutes to check the oven", "addReminder"),
+      ("every day at 9am remind me to plan my day", "addReminder"),
+      ("I need to concentrate, start a pomodoro", "startFocus"), ("stop the pomodoro", "stopFocus"),
+      ("what reminders do I have?", "scripted"), ("thanks buddy", "none"),
+      ("I'm stressed about my deadline", "none"), ("want to play fetch?", "playBall"),
+      ("have a treat", "giveTreat"), ("remember this spot for focus", "rememberSpot"),
+      ("what's your name?", "none"), ("how many eye breaks did I take?", "none"),
+      ("remind me to stand up every 30 min", "addReminder"), ("you look sleepy, go to sleep", "nap"),
+      ("what's the weather like?", "none"), ("be quiet for a while", "beQuiet"),
+    ]
+    var right = 0
+    print("model: \(brain?.status.note ?? "none")")
+    for (line, want) in script {
+      let count = reminders.items.count
+      let wasActive = focus.active, wasRunning = focus.running
+      let start = Date()
+      reply(line)
+      await wait()
+      var did = lastAction
+      if reminders.items.count > count {
+        did = "addReminder"
+      } else if lastAction == "scripted", parseReminder(line) != nil {
+        did = "addReminder (refused)"
+      }
+      if focus.active != wasActive || focus.running != wasRunning {
+        did +=
+          " [focus: \(wasActive ? (wasRunning ? "running" : "paused") : "off") → \(focus.active ? (focus.running ? "running \(focus.length) min" : "paused") : "off")]"
+      }
+      let ok = did.hasPrefix(want)
+      if ok { right += 1 }
+      let added = reminders.items.count > count ? " {\(reminders.items.last!.title): \(reminders.caption(reminders.items.last!))}" : ""
+      print(
+        "\(ok ? "✓" : "✗") \(String(format: "%.1fs", Date().timeIntervalSince(start))) \(line) → \(did)\(added) | \(bubbleView.line)")
+      quiet = false
+      napping = false
+    }
+    print("\(right)/\(script.count) correct actions\n")
+    let prompts = [
+      "hey, how are you?", "tell me a joke", "I'm stressed about my deadline", "what did we do today?",
+      "good night!",
+    ]
+    for kind in [CompanionKind.meme, .spaceship, .car] {
+      choose(kind)
+      print("— \(kind.name)")
+      for line in prompts {
+        reply(line)
+        await wait()
+        print("  \(line) → \(bubbleView.line)")
+        quiet = false
+        napping = false
+      }
+    }
+    print("\nDreams (kept = the model's dream keeps every number, else the template is used):")
+    let facts = "finished 50 minutes of focus and took 3 eye breaks"
+    var kept = 0
+    for kind in CompanionKind.allCases {
+      let text = (try? await withTimeout(15) { try await self.brain!.dream(facts, kind: kind) }) ?? "(failed)"
+      let ok = BrainRules.dreamKeepsFacts(text, facts)
+      if ok { kept += 1 }
+      print("  \(ok ? "kept" : "template") \(kind.name): \(BrainRules.tidy(text))")
+    }
+    print("\(kept)/\(CompanionKind.allCases.count) model dreams kept")
+    UserDefaults.standard.removePersistentDomain(forName: Companion.testDomain)
+    NSApp.terminate(nil)
+  }
   func smoke() {
+    // Real cameras and full-screen apps on this Mac must not affect the checks.
+    presence = Presence(cameraInUse: { false }, fullScreenFrames: { [] })
     precondition(homeWindow?.isVisible == true && portrait.frame != nil)
     homeWindow?.performClose(nil)
     _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
@@ -951,18 +1615,30 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       precondition(homeWindow?.collectionBehavior.contains(.stationary) == false)
     }
     print("Show Desktop overlay setting, live changes, and persistence passed.")
+    // 1.7.1: the Go menu lists every sidebar page, in sidebar order, with ⌘1…⌘6.
+    let goItems = NSApp.mainMenu?.items.first { $0.submenu?.title == "Go" }?.submenu?.items ?? []
+    precondition(goItems.map(\.title) == Place.allCases.map(\.title))
+    precondition(goItems.map(\.keyEquivalent) == (1...Place.allCases.count).map(String.init))
     for kind in CompanionKind.allCases {
       choose(kind)
       precondition(homeModel.active == kind && CompanionKind.saved(in:store) == kind && kind.thumbnail != nil)
       for state in ["idle","running-left","running-right","jumping","waiting","waving","running","failed","review"] {
         precondition(art[state]?.isEmpty == false && masks[state]?.count == art[state]?.count)
       }
+      for key in ["sleep", "dance"] {
+        precondition(art[key]?.count == masks[key]?.count && (art[key]?.count ?? 0) >= 16)
+      }
+      nap()
+      tick()
+      precondition(art["sleep"]!.contains { $0 === petView.picture })
+      greet()
       performTrick()
       precondition(state == "signature" && art[state]?.count == 5)
       let midpoint = maneuverPoint(0.37)
       precondition(world.containing(midpoint) != nil)
       tick()
       precondition(petView.picture != nil && portrait.frame === petView.picture)
+      precondition(routine.petName == kind.name)
     }
     choose(.meme)
     print("All \(CompanionKind.allCases.count) companions selected, persisted, rendered with matching hit masks.")
@@ -993,6 +1669,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     reply("take a nap")
     precondition(napping && ball == nil)
+    routine.ask()
+    tick()
+    precondition(showingEye && art["sleep"]!.contains { $0 === petView.picture })
+    routine.skip()
+    let napReminder = reminders.add(CareReminder(title: "Stretch", symbol: "bell", minutes: 5))
+    reminders.trigger(napReminder.id)
+    tick()
+    precondition(showingCare && napping && art["sleep"]!.contains { $0 === petView.picture })
+    reminders.remove(napReminder.id)
+    tick()
     reply("hello")
     precondition(!napping && state == "waving")
     showChat()
@@ -1009,6 +1695,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     routine.advance(1, idle: 0, quiet: false)
     tick()
     precondition(reminder.isVisible && !reminder.ignoresMouseEvents && routine.phase == .asking)
+    precondition(routine.status == "meme is offering a break")
     var renders: [(String, NSView)] = [("prompt-eye", reminderView)]
     func snapshot(_ name: String, _ view: NSView) {
       guard let folder = ProcessInfo.processInfo.environment["MEME_TEST_RENDER_DIR"] else { return }
@@ -1098,20 +1785,383 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     tick()
     reminderButtons[0].performClick(nil)
     precondition(reminders.items.count == 1)
+    // 1.7: confirm what was saved, and refuse what can't be saved.
+    reply("remind me to stretch every 12 hours")
+    precondition(reminders.items.count == 1 && bubbleView.line.contains("10 hr"))
+    reply("remind me to stretch every 2 hours")
+    precondition(reminders.items.count == 2 && reminders.items[1].minutes == 120)
+    precondition(bubbleView.line == "Got it. Every 2 hr: stretch.")
+    reminders.remove(reminders.items[1].id)
+    // 1.7: "Coming up" lists the soonest reminder first, even behind older ones.
+    let crowd = CareReminder.templates.map { reminders.add($0) } + [reminders.add(CareReminder.templates[1])]
+    let soon = reminders.add(
+      CareReminder(title: "Oven", symbol: "note.text", minutes: 1, fireDate: Date().addingTimeInterval(30)))
+    precondition(reminders.upcoming().first?.id == soon.id && reminders.upcoming().count == 7)
+    reminders.trigger(crowd[3].id)
+    precondition(reminders.upcoming().first?.id == crowd[3].id)
+    for r in crowd + [soon] { reminders.remove(r.id) }
+    precondition(reminders.items.map(\.id) == [water.id])
     report.append("Custom reminders: active-time counting, hold, later, done, one-time notes and chat parsing passed.")
 
     // Focus, treats, mood and settings.
+    // 1.7: focus commands do what they say.
+    reply("stop focus")
+    precondition(!focus.active && bubbleView.line == "No focus session running.")
+    reply("pause focus")
+    precondition(!focus.active)
+    reply("start focus")
+    precondition(focus.running)
+    reply("pause focus")
+    precondition(focus.active && !focus.running)
+    reply("resume focus")
+    precondition(focus.running)
+    reply("stop focus")
+    precondition(!focus.active)
+    report.append("Focus commands: start, pause, resume and stop passed.")
+    // 2.1.1: custom focus lengths, from chat and from the Focus page.
+    precondition(focusMinutes(in: "focus for 40 minutes") == 40 && focusMinutes(in: "an hour of focus") == 60)
+    precondition(focusMinutes(in: "focus for 1.5 hours") == 90 && focusMinutes(in: "focus 2h") == 120)
+    precondition(focusMinutes(in: "start focus") == nil && focusMinutes(in: "focus, 5 more please") == nil)
+    reply("focus for 40 minutes")
+    precondition(focus.running && focus.length == 40)
+    reply("stop focus")
+    reply("focus for 5 hours")
+    precondition(!focus.active && focus.length == 40 && bubbleView.line == "Focus can run from 5 minutes to 3 hours.")
+    focus.setLength(2)
+    precondition(focus.length == 5)
+    focus.setLength(400)
+    precondition(focus.length == 180 && FocusSession(defaults: store).length == 180)
+    focus.setLength(25)
+    precondition(FocusSession(defaults: store).length == 25 && FocusSession().length == 25)
+    report.append("Custom focus lengths: chat, limits and memory passed.")
+    // 2.1.1: the desktop bubble wraps long lines into an even block instead of one long strip.
+    let shortSize = Bubble.size(for: "Mine.")
+    let longLine = "You’re still awake, impressive. I’m just observing the void between snack breaks."
+    let longSize = Bubble.size(for: longLine)
+    precondition(shortSize.height == 38 && shortSize.width < 80)
+    precondition(longSize.width <= Bubble.maxTextWidth + Bubble.padding * 2 && longSize.height > 50 && longSize.height < 100)
+    let lines = Bubble.textSize(longLine, width: longSize.width - Bubble.padding * 2).height
+    precondition(lines == Bubble.textSize(longLine, width: Bubble.maxTextWidth).height)
+    say(longLine)
+    precondition(bubble.frame.size == longSize)
+    report.append("Speech bubble wraps long lines: \(Int(longSize.width))×\(Int(longSize.height)) pt.")
+    // 2.1.1: every companion has a profile line.
+    precondition(CompanionKind.allCases.allSatisfy { !$0.bio.isEmpty && $0.bio.count <= 64 })
+    // 1.7: the chat keeps reporting its newest line past the 200-line cap.
+    let log = ChatLog()
+    for i in 0..<205 { log.add(fromMeme: i % 2 == 0, "line \(i)") }
+    let before = log.lines.last?.id
+    log.add(fromMeme: true, "newest")
+    precondition(log.lines.count == 200 && log.lines.last?.id != before && log.lines.last?.text == "newest")
     reply("let's focus")
     precondition(focus.running && status.button?.title != nil)
     focus.tick(Date().addingTimeInterval(25 * 60 + 1))
     precondition(!focus.active && journal.count(.focusMinutes) == 25)
     for _ in 0..<7 { treat() }
-    precondition(journal.count(.treats) == 6 && journal.happiness > 70)
+    precondition(journal.count(.treats) == 6 && journal.treatsLeft == 0 && journal.happiness > 70)
     prefs.size = .large
     precondition(abs(pet.frame.width - round(116 * 1.3)) < 1)
     prefs.size = .medium
     precondition(abs(pet.frame.width - 116) < 1)
     report.append("Focus session, treats, happiness and pet size passed.")
+
+    // 1.8: every companion has a complete persona with its own treat.
+    for kind in CompanionKind.allCases {
+      let p = kind.persona
+      for pool in [
+        p.focusStart, p.focusDone, p.bite, p.treatSaved, p.treatNibbled, p.treatGone, p.backFromCall,
+        p.music, p.fed, p.jokes, p.thanks, p.remarks, p.cheer, p.comfort, p.rest, p.shrug, p.caught,
+      ] {
+        precondition(!pool.isEmpty && pool.allSatisfy { !$0.isEmpty })
+      }
+      precondition(p.focusDone.allSatisfy { $0.contains("%d") || !$0.contains("%") })
+    }
+    precondition(Set(CompanionKind.allCases.map(\.persona.treat)).count == CompanionKind.allCases.count)
+    choose(.corgi)
+    reply("tell me a joke")
+    precondition(CompanionKind.corgi.persona.jokes.contains(bubbleView.line))
+    // Guard the treat: distracting apps cost a bite, one per minute.
+    prefs.distractions = ["test.distraction"]
+    reply("start focus")
+    precondition(guardian.active && treatView.emoji == "🦴")
+    tick()
+    precondition(treatPanel.isVisible)
+    noticeApp("test.not.distracting")
+    precondition(guardian.bites == 0)
+    noticeApp("test.distraction")
+    precondition(guardian.bites == 1 && CompanionKind.corgi.persona.bite.contains(bubbleView.line))
+    noticeApp("test.distraction")
+    precondition(guardian.bites == 1)
+    focus.tick(Date().addingTimeInterval(25 * 60 + 1))
+    precondition(!guardian.active && CompanionKind.corgi.persona.treatNibbled.contains(bubbleView.line))
+    tick()
+    precondition(!treatPanel.isVisible)
+    prefs.distractions = []
+    report.append("Personas for all 13 companions and the guarded treat passed.")
+    // Manners: hide for calls; leave a full-screen display, or hide if every display is full screen.
+    var camera = true
+    presence = Presence(cameraInUse: { camera }, fullScreenFrames: { [] })
+    checkManners()
+    precondition(shy == .call && !pet.isVisible && held)
+    camera = false
+    checkManners()
+    precondition(shy == nil && pet.isVisible && !held)
+    precondition(CompanionKind.corgi.persona.backFromCall.contains(bubbleView.line))
+    let everyDisplay = world.displays.map(\.bounds)
+    presence = Presence(cameraInUse: { false }, fullScreenFrames: { everyDisplay })
+    checkManners()
+    precondition(shy == .fullScreen && !pet.isVisible)
+    if world.displays.count > 1 {
+      let here = world.nearest(location)
+      let busy = world.displays[here].bounds
+      presence = Presence(cameraInUse: { false }, fullScreenFrames: { [busy] })
+      checkManners()
+      precondition(shy == nil && pet.isVisible && world.nearest(location) != here)
+    }
+    presence = Presence(cameraInUse: { false }, fullScreenFrames: { [] })
+    checkManners()
+    precondition(shy == nil && pet.isVisible)
+    prefs.mannerly = false
+    presence = Presence(cameraInUse: { true }, fullScreenFrames: { [] })
+    checkManners()
+    precondition(shy == nil)
+    prefs.mannerly = true
+    presence = Presence(cameraInUse: { false }, fullScreenFrames: { [] })
+    // Trails fade away, and switch off with the setting.
+    let mark = spawnTrail()
+    precondition(mark.isVisible && (mark.contentView as! TrailView).trail == .paws)
+    trailBorn = trailBorn.map { _ in now - 4 }
+    tick()
+    precondition(trailPanels.allSatisfy { !$0.isVisible })
+    spawnTrail()
+    prefs.trails = false
+    precondition(trailPanels.allSatisfy { !$0.isVisible })
+    prefs.trails = true
+    // Music: a dance with an in-character line.
+    setMusic(true)
+    clearBall()
+    route = []
+    napping = false
+    actionUntil = 0
+    nextMove = now + 100
+    nextDance = 0
+    tick()
+    precondition(state == "dance")
+    precondition(CompanionKind.corgi.persona.music.contains(bubbleView.line))
+    // The sprite animates without moving the desktop anchor or its clickable mask.
+    precondition(dancing)
+    let danceSpot = location
+    var seenFrames = Set<ObjectIdentifier>()
+    let danceEnd = Date().addingTimeInterval(2.2)
+    while Date() < danceEnd {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+      if let image = petView.picture { seenFrames.insert(ObjectIdentifier(image)) }
+    }
+    // A display change can re-snap her to the floor by a point, so compare where she stands across.
+    precondition(dancing && abs(location.x - danceSpot.x) < 1 && route.isEmpty)
+    precondition(state == "dance" && seenFrames.count >= 8)
+    precondition(notePanels.contains(where: \.isVisible))
+    setShy(.call)
+    precondition(!dancing && !notePanels.contains(where: \.isVisible))
+    setShy(nil)
+    nextDance = 0
+    actionUntil = 0
+    tick()
+    precondition(dancing)
+    dragging = true
+    tick()
+    precondition(!dancing)
+    dragging = false
+    nextDance = 0
+    tick()
+    precondition(dancing)
+    setMusic(false)
+    tick()
+    precondition(!dancing && pet.frame.origin.y == round(location.y))
+    choose(.meme)
+    report.append("Manners for calls and full-screen apps, trails and music passed.")
+
+    // 1.9: clock-time reminders.
+    precondition(clockMinutes("3pm") == 900 && clockMinutes("3:30 p.m") == 930)
+    precondition(clockMinutes("15:00") == 900 && clockMinutes("noon") == 720 && clockMinutes("12am") == 0)
+    precondition(clockMinutes("13pm") == nil && clockMinutes("9:75") == nil)
+    let daily = parseReminder("remind me every day at 9am to stretch")
+    precondition(daily?.title == "Stretch" && daily?.dailyAt == 540 && daily!.fireDate! > Date())
+    let clockNote = parseReminder("remind me to call mom at 3:30 pm")
+    precondition(clockNote?.title == "Call mom" && clockNote?.symbol == "clock.fill" && clockNote?.dailyAt == nil)
+    precondition(Calendar.current.dateComponents([.hour, .minute], from: clockNote!.fireDate!) == DateComponents(hour: 15, minute: 30))
+    reply("remind me every day at 9am to stretch")
+    precondition(bubbleView.line.hasPrefix("Got it. Every day at") && bubbleView.line.hasSuffix(": stretch."))
+    let morningStretch = reminders.items.last!
+    let firstDue = morningStretch.fireDate!
+    reminders.complete(morningStretch.id)
+    precondition(reminders.item(morningStretch.id)?.fireDate.map { $0 > Date() && $0 >= firstDue } == true)
+    precondition(reminders.caption(reminders.item(morningStretch.id)!).hasPrefix("Every day at"))
+    reminders.remove(morningStretch.id)
+    // Dreams about yesterday, in the companion's voice, once.
+    precondition(DreamDiary.clause([:]) == nil)
+    let yesterday = Journal.key(daysAgo: 1)
+    journal.archive(yesterday, ["focusMinutes": 50, "breaks": 3, "chats": 2])
+    diary.forget()
+    quiet = false
+    noticeDay(idle: 0)
+    precondition(diary.unread?.day == yesterday)
+    precondition(diary.unread!.text.contains("finished 50 minutes of focus and took 3 eye breaks"))
+    precondition(memoryVoice.dreamTeaser.contains(bubbleView.line))
+    noticeDay(idle: 0)
+    precondition(diary.dreams.count == 1)
+    diary.markRead()
+    precondition(diary.unread == nil && DreamDiary(defaults: store).dreams.first?.read == true)
+    precondition(Journal(defaults: store).history[yesterday]?["breaks"] == 3)
+    // The daily rhythm: learns after 5 days, then greets, yawns and nudges once a day each.
+    rhythm.reset()
+    let cal = Calendar.current
+    let today = cal.startOfDay(for: Date())
+    for back in 1...4 {
+      let day = cal.date(byAdding: .day, value: -back, to: today)!
+      rhythm.note(cal.date(byAdding: .hour, value: 9, to: day)!)
+      rhythm.note(cal.date(byAdding: .hour, value: 17, to: day)!)
+    }
+    precondition(!rhythm.ready() && rhythm.usualStart() == nil)
+    let fifth = cal.date(byAdding: .day, value: -5, to: today)!
+    rhythm.note(cal.date(byAdding: .hour, value: 9, to: fifth)!)
+    rhythm.note(cal.date(byAdding: .hour, value: 17, to: fifth)!)
+    precondition(rhythm.ready() && rhythm.usualStart() == 9 && rhythm.usualStop() == 18)
+    precondition(rhythm.profile()[9] == 1 && rhythm.profile()[12] == 0)
+    napping = false
+    func at(_ hour: Int, _ minute: Int) -> Date { cal.date(bySettingHour: hour, minute: minute, second: 0, of: today)! }
+    noticeDay(idle: 0, at: at(9, 5))
+    precondition(memoryVoice.morning.contains(bubbleView.line))
+    noticeDay(idle: 0, at: at(17, 40))
+    precondition(memoryVoice.yawn.contains(bubbleView.line))
+    noticeDay(idle: 0, at: at(19, 10))
+    precondition(memoryVoice.lateNight.contains(bubbleView.line))
+    say("checkpoint")
+    noticeDay(idle: 0, at: at(19, 20))
+    precondition(bubbleView.line == "checkpoint")
+    // The focus spot: drag during focus, choose Remember, and it walks back there next time.
+    prefs.focusSpot = nil
+    reply("start focus")
+    let d0 = world.displays[world.nearest(location)]
+    dragging = true
+    moved = true
+    location = d0.resting(d0.usable.minX + d0.usable.width * 0.25)
+    release(location)
+    tick()
+    precondition(showingSpot && reminder.isVisible && reminderView.line == memoryVoice.spotAsk)
+    precondition(reminderButtons[0].title == "Remember" && reminderButtons[1].title == "Just today")
+    reminderButtons[0].performClick(nil)
+    precondition(prefs.focusSpot != nil && abs(prefs.focusSpot!.x - 0.25) < 0.05 && !askingSpot)
+    precondition(Prefs(defaults: store).focusSpot == prefs.focusSpot)
+    reply("stop focus")
+    location = d0.resting(d0.usable.maxX - 80)
+    route = []
+    reply("start focus")
+    precondition(route.last == focusSpotPoint() && memoryVoice.spotSettle.contains(bubbleView.line))
+    prefs.focusSpot = FocusSpot(display: 999_999, x: 0.1)
+    precondition(focusSpotPoint() == d0.resting(d0.usable.maxX - 70))
+    reply("stop focus")
+    prefs.focusSpot = nil
+    route = []
+    // Text dropped on the companion opens Chat with a reminder to finish.
+    receiveNote("  call the bank \n")
+    precondition(homeModel.place == .chat)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    precondition(homeModel.chatDraft == nil)
+    report.append("Clock reminders, dreams, daily rhythm, focus spot and dropped notes passed.")
+
+    // 2.0: the model's answers are checked before anything happens.
+    precondition(BrainRules.titleFromInput("Drink water", "please make me drink water every hour"))
+    precondition(BrainRules.titleFromInput("Check the oven", "nudge me in 20 minutes to check the oven"))
+    precondition(!BrainRules.titleFromInput("Stretch", "what reminders do I have?"))
+    precondition(!BrainRules.titleFromInput("Stretch", "nudge me in 20 minutes to check the oven"))
+    precondition(BrainRules.claimsAction("Okay, I’ve set a reminder for you."))
+    precondition(BrainRules.claimsAction("I'll start a focus session now!"))
+    precondition(!BrainRules.claimsAction("You took 2 eye breaks today. Nice."))
+    precondition(BrainRules.tidy("One. Two! Three? Four.") == "One. Two!")
+    precondition(BrainRules.dreamKeepsFacts(
+      "I dreamed we finished 50 minutes of focus on the moon and took 3 eye breaks among the stars.",
+      "finished 50 minutes of focus and took 3 eye breaks"))
+    precondition(!BrainRules.dreamKeepsFacts(
+      "I dreamed we finished 45 minutes of focus on the moon and took 3 eye breaks among the stars.",
+      "finished 50 minutes of focus and took 3 eye breaks"))
+    func ask(_ line: String, _ answer: BrainAnswer?) {
+      let fake = ScriptBrain { _ in
+        guard let answer else { throw BrainTimeout() }
+        return answer
+      }
+      brain = fake
+      reply(line)
+      precondition(bubbleView.line == "…" && homeModel.thinking)
+      let end = Date().addingTimeInterval(3)
+      while thinking > 0 && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+      precondition(thinking == 0 && !homeModel.thinking && chatLog.lines.last?.fromMeme == true)
+      precondition(chatLog.lines.last?.text == bubbleView.line)
+    }
+    quiet = false
+    let savedBefore = reminders.items.count
+    ask("please make me drink water every hour",
+      BrainAnswer(action: .addReminder, reminder: "remind me every 60 minutes to drink water", reply: "Sure!"))
+    precondition(reminders.items.count == savedBefore + 1 && bubbleView.line == "Got it. Every 1 hr: drink water.")
+    reminders.remove(reminders.items.last!.id)
+    ask("what should I do next?",
+      BrainAnswer(action: .addReminder, reminder: "remind me every 45 minutes to stretch", reply: "Maybe a quick walk."))
+    precondition(reminders.items.count == savedBefore && bubbleView.line == "Maybe a quick walk.")
+    ask("what did we do today?", BrainAnswer(action: .none, reply: "We did 25 minutes of focus. Proud of us."))
+    precondition(bubbleView.line == "We did 25 minutes of focus. Proud of us.")
+    ask("hello there", BrainAnswer(action: .none, reply: "Okay, I’ve set a reminder for you."))
+    precondition(bubbleView.line != "Okay, I’ve set a reminder for you." && reminders.items.count == savedBefore)
+    ask("I'm so tired", BrainAnswer(action: .pauseFocus, reply: "Rest your paws a minute."))
+    precondition(!focus.active && bubbleView.line == "Rest your paws a minute.")
+    ask("I'm stressed about my deadline", BrainAnswer(action: .startFocus, reply: "Breathe. I’m right here."))
+    precondition(!focus.active && bubbleView.line == "Breathe. I’m right here.")
+    ask("good night!", BrainAnswer(action: .beQuiet, reply: "Good night. Sleep well."))
+    precondition(!quiet && bubbleView.line == "Good night. Sleep well.")
+    precondition(parseReminder("remind me to drink water every hour")?.minutes == 60)
+    precondition(parseReminder("remind me every half hour to stretch")?.minutes == 30)
+    brain = ScriptBrain { _ in BrainAnswer(action: .none, reply: "I’ve got the full list.") }
+    reply("what reminders do I have?")
+    precondition(thinking == 0 && (bubbleView.line.hasPrefix("You have ") || bubbleView.line.hasPrefix("No reminders yet")))
+    precondition(BrainRules.claimsAction("Tossing the ball across the nebula. Gravity is a glitch."))
+    ask("what's your name?", BrainAnswer(action: .none, reply: "Just a cat, but I’m here."))
+    precondition(bubbleView.line == "I’m \(homeModel.active.name). Just a cat, but I’m here.")
+    let earlier = chatLog.lines.last(where: \.fromMeme)!.text
+    ask("anything new?", BrainAnswer(action: .none, reply: earlier))
+    precondition(chatLog.lines.last?.text != earlier || persona.shrug.contains(earlier))
+    ask("tell me a joke", BrainAnswer(action: .playBall, reply: "Why did the cat sit on the laptop? To keep an eye on the mouse."))
+    precondition(bubbleView.line.hasPrefix("Why did the cat"))
+    ask("I'm so tired", BrainAnswer(action: .nap, reply: "Rest a minute. I’ll keep watch."))
+    precondition(bubbleView.line == "Rest a minute. I’ll keep watch.")
+    ask("let’s focus for 50 minutes", BrainAnswer(action: .startFocus, focusMinutes: 50, reply: "Go!"))
+    precondition(focus.running && focus.length == 50)
+    ask("I’m done, end it", BrainAnswer(action: .stopFocus, reply: "Stopped."))
+    precondition(!focus.active)
+    focus.setLength(25)
+    ask("tell me something", nil)
+    precondition(persona.shrug.contains(bubbleView.line))
+    // A model that's switched off, or missing, leaves the scripted chat untouched.
+    prefs.smartChat = false
+    reply("stop focus")
+    precondition(bubbleView.line == "No focus session running.")
+    prefs.smartChat = true
+    // Dreams: the model's version replaces the template only if it keeps the numbers.
+    let fakeDreamer = ScriptBrain { _ in throw BrainTimeout() }
+    brain = fakeDreamer
+    let dreamDay = Journal.key(daysAgo: 1)
+    for (text, kept) in [
+      ("I dreamed we finished 50 minutes of focus and took 3 eye breaks on a raft of yarn.", true),
+      ("I dreamed we finished 40 minutes of focus and took 3 eye breaks on a raft of yarn.", false),
+    ] {
+      diary.forget()
+      fakeDreamer.dreams = { _ in text }
+      noticeDay(idle: 0)
+      let template = diary.unread!.text
+      RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+      precondition(diary.unread!.text == (kept ? text : template))
+    }
+    diary.forget()
+    brain = nil
+    report.append("On-device chat guardrails, fallback and model dreams passed.")
 
     homeWindow?.setContentSize(NSSize(width: 940, height: 660))
     for place in Place.allCases {

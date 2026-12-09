@@ -16,12 +16,45 @@ final class Prefs: ObservableObject {
   @Published var openHomeAtLaunch: Bool { didSet { save(openHomeAtLaunch, "openHomeAtLaunch") } }
   @Published var keepOnDesktop: Bool { didSet { save(keepOnDesktop, "keepOnDesktop") } }
   @Published var holdDuringFocus: Bool { didSet { save(holdDuringFocus, "holdDuringFocus") } }
+  /// 1.8: step away during video calls and full-screen apps.
+  @Published var mannerly: Bool { didSet { save(mannerly, "mannerly") } }
+  @Published var trails: Bool { didSet { save(trails, "trails") } }
+  @Published var dancesToMusic: Bool { didSet { save(dancesToMusic, "dancesToMusic") } }
+  /// 1.8: guard a treat during focus; opening a distracting app costs a bite.
+  @Published var guardTreat: Bool { didSet { save(guardTreat, "guardTreat") } }
+  /// Bundle identifiers of apps that count as distractions during focus.
+  @Published var distractions: [String] { didSet { save(distractions, "distractions") } }
+  /// 1.9: learn the hours you usually work, and greet / wind down with you.
+  @Published var learnRhythm: Bool { didSet { save(learnRhythm, "learnRhythm") } }
+  /// 2.0: chat and dreams written by Apple Intelligence, when available.
+  @Published var smartChat: Bool { didSet { save(smartChat, "smartChat") } }
+  /// 1.9: where the companion settles during focus, once you've taught it.
+  @Published var focusSpot: FocusSpot? {
+    didSet {
+      if let spot = focusSpot, let data = try? JSONEncoder().encode(spot) {
+        save(data, "focusSpot")
+      } else {
+        defaults.removeObject(forKey: "focusSpot")
+        changed?()
+      }
+    }
+  }
   init(defaults: UserDefaults) {
     self.defaults = defaults
     defaults.register(defaults: [
       "chatter": Chatter.sometimes.rawValue, "petSize": Size.medium.rawValue,
       "openHomeAtLaunch": true, "holdDuringFocus": true, "keepOnDesktop": true,
+      "mannerly": true, "trails": true, "dancesToMusic": true, "guardTreat": true,
+      "learnRhythm": true, "smartChat": true,
     ])
+    learnRhythm = defaults.bool(forKey: "learnRhythm")
+    smartChat = defaults.bool(forKey: "smartChat")
+    focusSpot = defaults.data(forKey: "focusSpot").flatMap { try? JSONDecoder().decode(FocusSpot.self, from: $0) }
+    mannerly = defaults.bool(forKey: "mannerly")
+    trails = defaults.bool(forKey: "trails")
+    dancesToMusic = defaults.bool(forKey: "dancesToMusic")
+    guardTreat = defaults.bool(forKey: "guardTreat")
+    distractions = defaults.stringArray(forKey: "distractions") ?? []
     quiet = defaults.bool(forKey: "quiet")
     spoken = defaults.bool(forKey: "spoken")
     chatter = Chatter(rawValue: defaults.integer(forKey: "chatter")) ?? .sometimes
@@ -59,6 +92,22 @@ struct CareReminder: Codable, Identifiable, Equatable {
   var enabled = true
   /// Set for a one-time note ("remind me in 10 minutes to…"). Fires by the wall clock.
   var fireDate: Date?
+  /// 1.9: minutes after midnight for a daily reminder ("every day at 3 pm"). Uses `fireDate`
+  /// for the next time it's due.
+  var dailyAt: Int?
+  /// The next time after `date` that a clock time (minutes after midnight) comes round.
+  static func next(_ minuteOfDay: Int, after date: Date = Date()) -> Date {
+    let cal = Calendar.current
+    let start = cal.startOfDay(for: date)
+    var when = cal.date(byAdding: .minute, value: minuteOfDay, to: start)!
+    if when <= date { when = cal.date(byAdding: .day, value: 1, to: when)! }
+    return when
+  }
+
+  /// Longest gap for a repeating reminder (10 hours) and for a one-time note (24 hours).
+  static let maxRepeatMinutes = 600
+  static let maxNoteMinutes = 1440
+  var maxMinutes: Int { fireDate == nil ? Self.maxRepeatMinutes : Self.maxNoteMinutes }
 
   static let templates: [CareReminder] = [
     CareReminder(title: "Drink some water", symbol: "drop.fill", minutes: 45),
@@ -92,7 +141,7 @@ final class Reminders: ObservableObject {
     var r = template
     r.id = UUID()
     r.title = String(r.title.prefix(60))
-    r.minutes = min(600, max(1, r.minutes))
+    r.minutes = min(r.maxMinutes, max(1, r.minutes))
     items.append(r)
     remaining[r.id] = Double(r.minutes * 60)
     save()
@@ -102,7 +151,7 @@ final class Reminders: ObservableObject {
     guard let i = items.firstIndex(where: { $0.id == r.id }) else { return }
     var r = r
     r.title = String(r.title.prefix(60))
-    r.minutes = min(600, max(1, r.minutes))
+    r.minutes = min(r.maxMinutes, max(1, r.minutes))
     let intervalChanged = items[i].minutes != r.minutes || items[i].enabled != r.enabled
     items[i] = r
     if intervalChanged { restart(r.id) }
@@ -120,7 +169,18 @@ final class Reminders: ObservableObject {
   }
   /// Called after a reminder bubble is answered.
   func complete(_ id: UUID) {
-    if item(id)?.fireDate != nil { remove(id) } else { restart(id) }
+    guard var r = item(id) else { return }
+    if let daily = r.dailyAt, let i = items.firstIndex(where: { $0.id == id }) {
+      // Daily reminders come back tomorrow at the same time.
+      due.removeAll { $0 == id }
+      r.fireDate = CareReminder.next(daily)
+      items[i] = r
+      save()
+    } else if r.fireDate != nil {
+      remove(id)
+    } else {
+      restart(id)
+    }
   }
   func later(_ id: UUID, seconds: Double = 600) {
     due.removeAll { $0 == id }
@@ -151,19 +211,44 @@ final class Reminders: ObservableObject {
       if left <= 0 { due.append(r.id) }
     }
   }
+  /// Seconds until a reminder is due: wall clock for one-time notes, desk time for repeating ones.
+  func secondsLeft(_ r: CareReminder, now: Date = Date()) -> Double {
+    if due.contains(r.id) { return -1 }
+    if let date = r.fireDate { return date.timeIntervalSince(now) }
+    return remaining[r.id] ?? Double(r.minutes * 60)
+  }
+  /// Enabled reminders, soonest first. Anything already waiting comes first.
+  func upcoming(now: Date = Date()) -> [CareReminder] {
+    items.filter(\.enabled)
+      .map { ($0, secondsLeft($0, now: now)) }
+      .sorted { $0.1 < $1.1 }
+      .map(\.0)
+  }
   func caption(_ r: CareReminder) -> String {
     if !r.enabled { return "Off" }
     if due.contains(r.id) { return "Waiting to tell you" }
     if let date = r.fireDate {
-      return "Once at " + date.formatted(date: .omitted, time: .shortened)
+      let time = date.formatted(date: .omitted, time: .shortened)
+      if r.dailyAt != nil { return "Every day at " + time }
+      let today = Calendar.current.isDateInToday(date)
+      return (today ? "Once at " : "Tomorrow at ") + time
     }
     let mins = max(1, Int(ceil((remaining[r.id] ?? 0) / 60)))
-    return "Every \(r.minutes) min · next in \(mins) min"
+    return "Every \(durationText(r.minutes)) · next in \(durationText(mins))"
   }
 }
 
 final class FocusSession: ObservableObject {
-  @Published private(set) var length = 25
+  /// 2.1.1: any length from 5 minutes to 3 hours; the last one chosen is remembered.
+  static let lengths = 5...180
+  static let presets = [15, 25, 50, 90]
+  @Published private(set) var length: Int
+  private let defaults: UserDefaults?
+  init(defaults: UserDefaults? = nil) {
+    self.defaults = defaults
+    let saved = defaults?.integer(forKey: "focusLength") ?? 0
+    length = Self.lengths.contains(saved) ? saved : 25
+  }
   @Published private(set) var endDate: Date?
   @Published private(set) var pausedLeft: Double?
   @Published var tickDate = Date()
@@ -180,7 +265,11 @@ final class FocusSession: ObservableObject {
     let s = Int(ceil(left))
     return String(format: "%d:%02d", s / 60, s % 60)
   }
-  func setLength(_ minutes: Int) { if !active { length = minutes } }
+  func setLength(_ minutes: Int) {
+    guard !active else { return }
+    length = min(max(minutes, Self.lengths.lowerBound), Self.lengths.upperBound)
+    defaults?.set(length, forKey: "focusLength")
+  }
   func start() {
     endDate = Date().addingTimeInterval(pausedLeft ?? Double(length * 60))
     pausedLeft = nil
@@ -212,22 +301,46 @@ final class Journal: ObservableObject {
   enum Moment: String, CaseIterable { case breaks, catches, focusMinutes, chats, treats, cares }
   @Published private(set) var today: [String: Int] = [:]
   @Published private(set) var happiness: Double
-  private var day: String
+  /// 1.9: finished days, keyed like `Journal.key`, kept for 30 days.
+  @Published private(set) var history: [String: [String: Int]] = [:]
+  private(set) var day: String
   private var happinessDate: Date
   private let defaults: UserDefaults
   init(defaults: UserDefaults) {
     self.defaults = defaults
     day = Self.key(Date())
     let savedDay = defaults.string(forKey: "journal.day")
-    today =
-      savedDay == day ? (defaults.dictionary(forKey: "journal.today") as? [String: Int] ?? [:]) : [:]
+    history = defaults.dictionary(forKey: "journal.history") as? [String: [String: Int]] ?? [:]
+    let saved = defaults.dictionary(forKey: "journal.today") as? [String: Int] ?? [:]
+    today = savedDay == day ? saved : [:]
     happiness = defaults.object(forKey: "journal.happiness") as? Double ?? 70
     happinessDate = defaults.object(forKey: "journal.happinessDate") as? Date ?? Date()
     decay()
+    // A day that ended while the app was closed still goes into the history.
+    if let savedDay, savedDay != day, !saved.isEmpty { archive(savedDay, saved) }
   }
   static func key(_ date: Date) -> String {
     let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
     return "\(c.year!)-\(c.month!)-\(c.day!)"
+  }
+  static func date(fromKey key: String) -> Date? {
+    let parts = key.split(separator: "-").compactMap { Int($0) }
+    guard parts.count == 3 else { return nil }
+    return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+  }
+  static func key(daysAgo: Int, from date: Date = Date()) -> String {
+    key(Calendar.current.date(byAdding: .day, value: -daysAgo, to: date)!)
+  }
+  /// Stores a finished day and forgets anything older than 30 days.
+  func archive(_ key: String, _ counts: [String: Int]) {
+    history[key] = counts
+    let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
+    history = history.filter { (Self.date(fromKey: $0.key) ?? .distantPast) >= cutoff }
+    defaults.set(history, forKey: "journal.history")
+  }
+  func forgetHistory() {
+    history = [:]
+    defaults.removeObject(forKey: "journal.history")
   }
   func count(_ m: Moment) -> Int { today[m.rawValue] ?? 0 }
   func record(_ m: Moment, _ amount: Int = 1, joy: Double = 0) {
@@ -249,8 +362,10 @@ final class Journal: ObservableObject {
   func rollover() {
     let k = Self.key(Date())
     if k != day {
+      if !today.isEmpty { archive(day, today) }
       day = k
       today = [:]
+      save()
     }
   }
   private func save() {
@@ -259,6 +374,9 @@ final class Journal: ObservableObject {
     defaults.set(happiness, forKey: "journal.happiness")
     defaults.set(happinessDate, forKey: "journal.happinessDate")
   }
+  /// Treats a day, shared by every companion (`Companion.treat`).
+  static let treatsPerDay = 6
+  var treatsLeft: Int { max(0, Self.treatsPerDay - count(.treats)) }
   var mood: String {
     switch happiness {
     case 85...: return "Over the moon"
@@ -287,12 +405,32 @@ final class ChatLog: ObservableObject {
   }
 }
 
+/// 2.1.1: "focus for 40 minutes", "an hour of focus", "1.5 hours". Nil when no length is given.
+func focusMinutes(in input: String) -> Int? {
+  let lower = input.lowercased()
+  if lower.range(of: "\\b(an|one) hour\\b", options: .regularExpression) != nil { return 60 }
+  if lower.range(of: "\\bhalf(?: an)? hour\\b", options: .regularExpression) != nil { return 30 }
+  guard let r = lower.range(of: "(\\d+(?:\\.\\d+)?)\\s*(minutes?|mins?|m|hours?|hrs?|h)\\b", options: .regularExpression)
+  else { return nil }
+  let match = String(lower[r])
+  let number = Double(match.prefix { $0.isNumber || $0 == "." }) ?? 0
+  let minutes = Int((match.contains("h") ? number * 60 : number).rounded())
+  return minutes > 0 ? minutes : nil
+}
+
 /// Reads "remind me to stretch every 30 minutes" or "remind me in 10 minutes to call mom".
-func parseReminder(_ input: String) -> CareReminder? {
+func parseReminder(_ input: String, now: Date = Date()) -> CareReminder? {
   let text = input.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
   let lower = text.lowercased()
   guard let start = lower.range(of: "remind me") else { return nil }
-  let rest = String(text[start.upperBound...]).trimmingCharacters(in: .whitespaces)
+  var rest = String(text[start.upperBound...]).trimmingCharacters(in: .whitespaces)
+  // 2.0: "every hour", "hourly" and "every half hour" need no number.
+  for (pattern, plain) in [
+    ("\\bevery half(?: an)? hour\\b", "every 30 minutes"), ("\\bevery (?:hour|hr)\\b", "every 1 hour"),
+    ("\\bhourly\\b", "every 1 hour"), ("\\bevery minute\\b", "every 1 minute"),
+  ] {
+    rest = rest.replacingOccurrences(of: pattern, with: plain, options: [.regularExpression, .caseInsensitive])
+  }
   func minutes(_ amount: String, _ unit: String) -> Int? {
     let words = ["a": 1, "an": 1, "one": 1, "two": 2, "five": 5, "ten": 10, "fifteen": 15,
       "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50]
@@ -324,7 +462,60 @@ func parseReminder(_ input: String) -> CareReminder? {
       title: tidy(g[0]), symbol: "note.text", minutes: m,
       fireDate: Date().addingTimeInterval(Double(m * 60)))
   }
+  // 1.9: clock times. "every day at 9am to stretch", "to call mom at 3:30 pm", "at noon to eat".
+  let clock = "(noon|midnight|\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|a\\.?m\\.?|p\\.?m\\.?)?)"
+  let daily = "(?:every day|daily|each day)"
+  func daySchedule(_ title: String, _ time: String) -> CareReminder? {
+    guard let at = clockMinutes(time) else { return nil }
+    return CareReminder(
+      title: tidy(title), symbol: "sun.max.fill", minutes: 1440,
+      fireDate: CareReminder.next(at, after: now), dailyAt: at)
+  }
+  func once(_ title: String, _ time: String) -> CareReminder? {
+    guard let at = clockMinutes(time) else { return nil }
+    let when = CareReminder.next(at, after: now)
+    return CareReminder(
+      title: tidy(title), symbol: "clock.fill",
+      minutes: max(1, Int(ceil(when.timeIntervalSince(now) / 60))), fireDate: when)
+  }
+  if let g = match("^\(daily) at \(clock) to (.+)$") { return daySchedule(g[1], g[0]) }
+  if let g = match("^to (.+?) \(daily) at \(clock)$") { return daySchedule(g[0], g[1]) }
+  if let g = match("^at \(clock) \(daily) to (.+)$") { return daySchedule(g[1], g[0]) }
+  if let g = match("^at \(clock) to (.+)$") { return once(g[1], g[0]) }
+  if let g = match("^to (.+?) at \(clock)$") { return once(g[0], g[1]) }
   return nil
+}
+
+/// Minutes after midnight for "3pm", "3:30 pm", "15:00", "noon" or "midnight".
+/// Without am/pm, an hour from 1 to 11 means whichever of the morning or afternoon comes next.
+func clockMinutes(_ text: String, now: Date = Date()) -> Int? {
+  let t = text.lowercased().replacingOccurrences(of: ".", with: "").replacingOccurrences(of: " ", with: "")
+  if t == "noon" { return 12 * 60 }
+  if t == "midnight" { return 0 }
+  let pm = t.hasSuffix("pm"), am = t.hasSuffix("am")
+  let digits = (pm || am) ? String(t.dropLast(2)) : t
+  let parts = digits.split(separator: ":")
+  guard let h = Int(parts.first ?? ""), (0...23).contains(h) else { return nil }
+  let m = parts.count > 1 ? Int(parts[1]) ?? -1 : 0
+  guard (0...59).contains(m) else { return nil }
+  if pm || am {
+    guard (1...12).contains(h) else { return nil }
+    return ((h % 12) + (pm ? 12 : 0)) * 60 + m
+  }
+  if (1...11).contains(h) {
+    let c = Calendar.current.dateComponents([.hour, .minute], from: now)
+    let current = c.hour! * 60 + c.minute!
+    let morning = h * 60 + m
+    return morning > current ? morning : (morning + 12 * 60 > current ? morning + 12 * 60 : morning)
+  }
+  return h * 60 + m
+}
+
+/// "45 min", "2 hr", "1 hr 30 min".
+func durationText(_ minutes: Int) -> String {
+  let h = minutes / 60, m = minutes % 60
+  if h == 0 { return "\(m) min" }
+  return m == 0 ? "\(h) hr" : "\(h) hr \(m) min"
 }
 
 private func tidy(_ s: String) -> String {

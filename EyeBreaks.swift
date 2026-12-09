@@ -91,10 +91,12 @@ final class EyeBreaks: ObservableObject {
       .takeRetainedValue() as? NSNumber
     return (value?.doubleValue ?? 0) / 1_000_000_000
   }
+  /// The active companion's name, so the status reads "Nova is offering a break".
+  var petName = "meme"
   var status: String {
     if !enabled { return "Reminders are off" }
     switch phase {
-    case .asking: return "meme is offering a break"
+    case .asking: return "\(petName) is offering a break"
     case .resting: return "Eye break · \(seconds)s remaining"
     case .counting:
       return "\(snoozed ? "Snoozed" : "Next break") · \(max(1,Int(ceil(Double(seconds)/60)))) min"

@@ -52,6 +52,24 @@ enum CompanionKind: String, CaseIterable, Identifiable {
     case .ship: return "Harbor tugboat"
     }
   }
+  /// 2.1.1: one line about who they are, for the chat profile.
+  var bio: String {
+    switch self {
+    case .meme: return "Witty, a little sarcastic, and very fond of the windowsill."
+    case .corgi: return "Bouncy, loyal, and sure you're the best human ever."
+    case .rabbit: return "Gentle and a little shy. Loves a quiet corner."
+    case .fox: return "Clever and sly. Treats your work like a puzzle."
+    case .groot: return "Small, earnest, and fiercely protective of you."
+    case .ironman: return "Confident, quick with a one-liner, believes in you."
+    case .spiderman: return "Upbeat, chatty, and full of web puns."
+    case .car: return "Sporty and a little cheeky. Loves good momentum."
+    case .plane: return "Cheerful and adventurous. Always looking for a tailwind."
+    case .ship: return "Steady and salty. Helps you through rough water."
+    case .formula: return "Intense and fast-talking. Coaches you lap by lap."
+    case .spaceship: return "Curious and full of wonder. Every task is a mission."
+    case .satellite: return "Calm, precise, and quietly funny. Keeps watch from above."
+    }
+  }
   enum Family: String, CaseIterable { case animals = "Animals", heroes = "Heroes", vehicles = "Vehicles", space = "Space" }
   var family: Family {
     switch self {
@@ -127,7 +145,8 @@ private struct CollectionPage: View {
     ScrollView {
       VStack(alignment:.leading,spacing:18) {
         ForEach(CompanionKind.Family.allCases,id:\.self) { family in
-          Text(family.rawValue).font(.title3.weight(.semibold))
+          Text(family.rawValue).font(.system(.title3, design: .rounded).weight(.bold))
+            .padding(.horizontal, 12).padding(.vertical, 5).glass(in: Capsule())
           LazyVGrid(columns:[GridItem(.adaptive(minimum:125,maximum:220),spacing:12)],spacing:12) {
             ForEach(CompanionKind.allCases.filter{$0.family == family}) { kind in
               let selected = model.active == kind
@@ -137,8 +156,8 @@ private struct CollectionPage: View {
                   Text(kind.name).font(.headline)
                   Text(kind.species).font(.caption).foregroundStyle(.secondary)
                 }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
-                  .background(selected ? Color.sage.opacity(0.13):Color.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:14))
-                  .overlay(RoundedRectangle(cornerRadius:14).strokeBorder(selected ? Color.sage : Color.secondary.opacity(0.25),lineWidth:selected ? 2:1))
+                  .glass(cornerRadius: 18, tint: selected ? Color.sage.opacity(0.35) : nil, interactive: true)
+                  .overlay { if selected { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sage, lineWidth: 2) } }
                   .overlay(alignment:.topTrailing){if selected {Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.sage).padding(8)}}
               }.buttonStyle(.plain).accessibilityLabel("\(kind.name), \(kind.species)").accessibilityValue(selected ? "Active":"")
             }
@@ -178,6 +197,11 @@ final class HomeModel: ObservableObject {
   @Published var place: Place? = .companion
   @Published var pinned = false
   @Published var active: CompanionKind = .meme
+  /// 1.9: text to put in the chat field, e.g. a note dropped on the companion.
+  @Published var chatDraft: String?
+  /// 2.0: whether Apple Intelligence can write replies, in words for Settings and Chat.
+  @Published var thinking = false
+  @Published var brain: BrainStatus = .unavailable("This Mac doesn’t have Apple Intelligence, so chat uses scripted replies.")
 }
 
 struct HomeActions {
@@ -193,9 +217,14 @@ struct HomeActions {
   var tryReminder: (UUID) -> Void
   var startFocus: () -> Void
   var endFocus: () -> Void
+  var describeSpot: (FocusSpot) -> String = { _ in "" }
 }
 
 extension Color {
+  /// meme's tabby orange, for the one action that matters most on a page.
+  static let tabby = Color(nsColor: NSColor(calibratedRed: 0.64, green: 0.34, blue: 0.12, alpha: 1))
+  /// A deep green that keeps white text readable in Light and Dark Mode.
+  static let fern = Color(nsColor: NSColor(calibratedRed: 0.24, green: 0.37, blue: 0.23, alpha: 1))
   /// meme's sage green, brighter in Dark Mode.
   static let sage = Color(
     nsColor: NSColor(name: nil) { a in
@@ -214,6 +243,9 @@ struct HomeView: View {
   let journal: Journal
   let prefs: Prefs
   let chat: ChatLog
+  let guardian: FocusGuard
+  let rhythm: Rhythm
+  let diary: DreamDiary
   let landscape: NSImage
   let actions: HomeActions
   var body: some View {
@@ -228,7 +260,11 @@ struct HomeView: View {
       .safeAreaInset(edge: .bottom) { MoodFooter(journal: journal).padding(12) }
       .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
     } detail: {
-      detail.navigationTitle((model.place ?? .companion).title)
+      ZStack {
+        Backdrop(landscape: landscape)
+        detail
+      }
+      .navigationTitle((model.place ?? .companion).title)
     }
     .tint(.sage)
   }
@@ -237,12 +273,16 @@ struct HomeView: View {
     case .companion:
       CompanionPage(
         model: model, portrait: portrait, journal: journal, routine: routine,
-        reminders: reminders, focus: focus, landscape: landscape, actions: actions)
+        reminders: reminders, focus: focus, prefs: prefs, rhythm: rhythm, diary: diary,
+        chat: chat, landscape: landscape, actions: actions)
     case .collection: CollectionPage(model:model,choose:actions.choose)
-    case .chat: ChatPage(chat: chat, name:model.active.name, send: actions.send)
-    case .focus: FocusPage(focus: focus, prefs: prefs, actions: actions)
+    case .chat: ChatPage(chat: chat, model: model, prefs: prefs, journal: journal, name: model.active.name, landscape: landscape, send: actions.send)
+    case .focus:
+      FocusPage(
+        focus: focus, prefs: prefs, model: model, guardian: guardian, portrait: portrait,
+        landscape: landscape, actions: actions)
     case .reminders: RemindersPage(routine: routine, reminders: reminders, actions: actions)
-    case .settings: SettingsPage(prefs: prefs, model: model, actions: actions)
+    case .settings: SettingsPage(prefs: prefs, model: model, rhythm: rhythm, actions: actions)
     }
   }
 }
@@ -278,55 +318,191 @@ private struct Hearts: View {
 private struct Card<Content: View>: View {
   @ViewBuilder var content: Content
   var body: some View {
-    content.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-      .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.separator.opacity(0.6)))
+    content.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+      .glass(cornerRadius: 22)
+  }
+}
+
+// MARK: - Memory (1.9)
+
+private struct DreamCard: View {
+  let dream: Dream
+  let name: String
+  let done: () -> Void
+  var body: some View {
+    HStack(alignment: .top, spacing: 14) {
+      Image(systemName: "moon.stars.fill").font(.title2).foregroundStyle(Color.sage)
+      VStack(alignment: .leading, spacing: 6) {
+        Text("\(name)’s dream last night").font(.system(.headline, design: .rounded))
+        Text(dream.text).fixedSize(horizontal: false, vertical: true)
+        Button("Sweet dreams", action: done).buttonStyle(PillButtonStyle(prominent: true)).padding(.top, 4)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    .glass(cornerRadius: 22, tint: Color.sage.opacity(0.35))
+    .accessibilityElement(children: .contain)
+  }
+}
+
+private struct LearnedRow: View {
+  let symbol: String
+  let title: String
+  let detail: String
+  let forget: (() -> Void)?
+  var body: some View {
+    HStack(alignment: .top, spacing: 12) {
+      Image(systemName: symbol).foregroundStyle(Color.sage).frame(width: 22)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(.headline)
+        Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer()
+      if let forget {
+        Button("Forget", role: .destructive, action: forget).help("Forget what I learned about this")
+      }
+    }
+  }
+}
+
+/// 24 bars: how often you're at your desk in each hour.
+private struct RhythmGraph: View {
+  let profile: [Double]
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .bottom, spacing: 2) {
+        ForEach(0..<24, id: \.self) { h in
+          RoundedRectangle(cornerRadius: 2)
+            .fill(profile[h] > 0 ? Color.sage : Color.secondary.opacity(0.2))
+            .frame(height: max(3, 44 * profile[h]))
+            .frame(maxWidth: .infinity)
+        }
+      }
+      .frame(height: 44)
+      HStack {
+        ForEach([0, 6, 12, 18], id: \.self) { h in
+          Text(Rhythm.hourText(h)).font(.caption2).foregroundStyle(.secondary)
+          if h != 18 { Spacer() }
+        }
+        Spacer()
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Hours you’re usually at your desk")
   }
 }
 
 // MARK: - Companion
 
+/// The window seat, sharp, with the companion on the sill.
 private struct WindowSeat: View {
-  let name:String
+  let name: String
   @ObservedObject var portrait: PetPortrait
   let landscape: NSImage
   var body: some View {
     GeometryReader { g in
       ZStack(alignment: .bottom) {
-        Image(nsImage: landscape).resizable().scaledToFill()
-          .frame(width: g.size.width, height: g.size.height).clipped().accessibilityHidden(true)
+        Scenery(landscape: landscape)
         if let frame = portrait.frame {
           Image(nsImage: frame).resizable().scaledToFit()
-            .frame(height: g.size.height * 0.72)
-            .shadow(color: .brown.opacity(0.23), radius: 2, x: 0, y: 2)
-            .padding(.bottom, g.size.height * 0.09)
+            .frame(height: g.size.height * 0.6)
+            .shadow(color: .brown.opacity(0.32), radius: 6, x: 0, y: 4)
+            .padding(.bottom, g.size.height * 0.11)
             .accessibilityLabel(name + ", " + portrait.activity)
         }
-      }.frame(width: g.size.width, height: g.size.height)
-    }
-    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(alignment: .bottomLeading) {
-      VStack(alignment: .leading, spacing: 1) {
-        Text(name).font(.system(size: 26, weight: .semibold, design: .serif)).italic()
-        Text(portrait.activity).font(.callout).foregroundStyle(.secondary)
       }
-      .padding(.horizontal, 14).padding(.vertical, 9)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .padding(14)
+      .frame(width: g.size.width, height: g.size.height)
     }
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.black.opacity(0.08)))
+    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.35)))
   }
 }
 
-private struct NapButton: View {
+/// Name and what she's doing; opens Collection.
+private struct NameTag: View {
+  let name: String
   @ObservedObject var portrait: PetPortrait
-  let action: () -> Void
+  let choose: () -> Void
   var body: some View {
-    Button(action: action) {
-      Label(
-        portrait.sleeping ? "Wake" : "Nap", systemImage: portrait.sleeping ? "sun.max.fill" : "moon.fill")
+    Button(action: choose) {
+      HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 1) {
+          Text(name).font(.system(size: 20, weight: .bold, design: .rounded))
+          Text(portrait.activity).font(.caption).foregroundStyle(.secondary)
+        }
+        Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+      }
+      .padding(.horizontal, 15).padding(.vertical, 8).contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
+    .glass(cornerRadius: 20, interactive: true)
+    .help("Choose a companion")
+    .accessibilityLabel("\(name), \(portrait.activity). Choose a companion")
+  }
+}
+
+/// A capsule button for glass bars. Works the same on every macOS version.
+struct PillButtonStyle: ButtonStyle {
+  var prominent = false
+  /// A solid fill, e.g. for the selected choice in a row.
+  var fill: Color? = nil
+  func makeBody(configuration: Configuration) -> some View {
+    Pill(configuration: configuration, fill: fill ?? (prominent ? Color.tabby : nil))
+  }
+  private struct Pill: View {
+    let configuration: ButtonStyleConfiguration
+    let fill: Color?
+    @Environment(\.isEnabled) private var enabled
+    @State private var hover = false
+    var body: some View {
+      configuration.label
+        .font(.system(size: 13, weight: .semibold))
+        .padding(.horizontal, 14).frame(minHeight: 34)
+        .foregroundStyle(fill != nil ? Color.white : Color.primary)
+        .background(
+          fill.map { AnyShapeStyle($0) }
+            ?? AnyShapeStyle(Color.primary.opacity(configuration.isPressed ? 0.14 : hover ? 0.07 : 0)),
+          in: Capsule()
+        )
+        .contentShape(Capsule())
+        .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+        .onHover { hover = $0 }
+    }
+  }
+}
+
+/// Play, treat, come, nap and the signature trick, floating over the bottom of the scene.
+private struct CareBar: View {
+  @ObservedObject var portrait: PetPortrait
+  let kind: CompanionKind
+  let busy: Bool
+  let actions: HomeActions
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      bar(titles: true)
+      bar(titles: false)
+    }
+  }
+  func bar(titles: Bool) -> some View {
+    HStack(spacing: 2) {
+      pill("Play ball", "tennisball.fill", titles, actions.play)
+      pill(kind.vehicle ? "Refuel" : "Treat", kind.vehicle ? "fuelpump.fill" : "fish.fill", titles, actions.treat, prominent: true)
+      pill("Come here", "hand.wave.fill", titles, actions.come)
+      pill(portrait.sleeping ? "Wake" : "Nap", portrait.sleeping ? "sun.max.fill" : "moon.fill", titles, actions.toggleNap)
+      pill(kind.signature, "sparkles", titles, actions.trick).disabled(busy)
+    }
+    .padding(5)
+    .fixedSize()
+    .glass(in: Capsule())
+  }
+  @ViewBuilder
+  func pill(_ title: String, _ symbol: String, _ titles: Bool, _ action: @escaping () -> Void, prominent: Bool = false) -> some View {
+    Button(action: action) {
+      if titles { Label(title, systemImage: symbol) } else { Label(title, systemImage: symbol).labelStyle(.iconOnly) }
+    }
+    .buttonStyle(PillButtonStyle(prominent: prominent))
+    .help(title)
+    .accessibilityLabel(title)
   }
 }
 
@@ -337,76 +513,164 @@ private struct CompanionPage: View {
   @ObservedObject var routine: EyeBreaks
   @ObservedObject var reminders: Reminders
   @ObservedObject var focus: FocusSession
+  @ObservedObject var prefs: Prefs
+  @ObservedObject var rhythm: Rhythm
+  @ObservedObject var diary: DreamDiary
+  @ObservedObject var chat: ChatLog
   let landscape: NSImage
   let actions: HomeActions
+  @State private var showDiary = false
+  /// The last thing the active companion said in chat.
+  var lastWords: String? {
+    chat.lines.last { $0.fromMeme && $0.kind == model.active }?.text
+  }
+  var treatsLeftText: String { "\(journal.treatsLeft) \(model.active.vehicle ? "refuels" : "treats") left" }
+  func moodCapsule(full: Bool) -> some View {
+    HStack(spacing: 8) {
+      Hearts(value: journal.happiness)
+      Text(journal.mood).font(.caption.weight(.semibold))
+      if full {
+        Text("·").foregroundStyle(.secondary)
+        Text("\(Int(journal.happiness.rounded()))% happy").font(.caption).foregroundStyle(.secondary)
+        Text("·").foregroundStyle(.secondary)
+        Text(treatsLeftText).font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .monospacedDigit()
+    .lineLimit(1)
+    .fixedSize()
+    .padding(.horizontal, 13).padding(.vertical, 9)
+    .glass(in: Capsule())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Feeling \(journal.mood.lowercased()), \(Int(journal.happiness.rounded())) percent happy, \(treatsLeftText) today")
+  }
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 22) {
-        WindowSeat(name:model.active.name,portrait: portrait, landscape: landscape)
-          .frame(height: 300)
-          .overlay(alignment:.bottomTrailing) {
-            Button(action: actions.trick) { Label(model.active.signature, systemImage:"sparkles") }
-              .buttonStyle(.borderedProminent).disabled(focus.running || routine.phase == .asking || routine.phase == .resting).padding(12)
-          }
-          .overlay(alignment:.topLeading) {
-            Button {model.place = .collection} label:{Label("Choose companion",systemImage:"square.grid.2x2")}
-              .buttonStyle(.plain).padding(8).background(.regularMaterial,in:Capsule()).padding(12)
-          }
-          .overlay(alignment: .topTrailing) {
-            HStack(spacing: 8) {
-              Hearts(value: journal.happiness)
-              Text(journal.mood).font(.caption.weight(.medium))
-            }
-            .padding(.horizontal, 11).padding(.vertical, 7)
-            .background(.regularMaterial, in: Capsule()).padding(14)
-          }
-        HStack(spacing: 10) {
-          Button(action: actions.play) { Label("Play ball", systemImage: "tennisball.fill") }
-            .buttonStyle(.borderedProminent)
-          Button(action: actions.treat) { Label(model.active.vehicle ? "Refuel":"Treat", systemImage:model.active.vehicle ? "fuelpump.fill":"fish.fill") }
-          Button(action: actions.come) { Label("Come here", systemImage: "hand.wave.fill") }
-          NapButton(portrait: portrait, action: actions.toggleNap)
-          Spacer()
-          Button {
-            model.place = .chat
-          } label: {
-            Label("Chat", systemImage: "bubble.left.fill")
+      VStack(alignment: .leading, spacing: 18) {
+        if let dream = diary.unread {
+          DreamCard(dream: dream, name: CompanionKind(rawValue: dream.companion)?.name ?? model.active.name) {
+            withAnimation { diary.markRead() }
           }
         }
-        .controlSize(.large)
+        WindowSeat(name: model.active.name, portrait: portrait, landscape: landscape)
+          .frame(height: 360)
+          .overlay(alignment: .top) {
+            GeometryReader { g in
+              HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
+                  NameTag(name: model.active.name, portrait: portrait) { model.place = .collection }
+                  if let lastWords {
+                    SpeechBubble(text: lastWords).lineLimit(4).frame(maxWidth: 280, alignment: .leading)
+                      .accessibilityLabel("\(model.active.name) said: \(lastWords)")
+                  }
+                }
+                Spacer(minLength: 0)
+                // The full readout when there's room beside the bubble, hearts and mood otherwise.
+                moodCapsule(full: g.size.width >= 640)
+              }
+              .padding(14)
+            }
+          }
+          .overlay(alignment: .bottom) {
+            CareBar(
+              portrait: portrait, kind: model.active,
+              busy: focus.running || routine.phase == .asking || routine.phase == .resting, actions: actions
+            )
+            .padding(.horizontal, 14)
+            .offset(y: 22)
+          }
+          .padding(.bottom, 24)
 
-        Text("Today").font(.title3.weight(.semibold))
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
+        HStack(spacing: 0) {
           Stat(symbol: "eye.fill", value: journal.count(.breaks), label: "Eye breaks")
+          Divider().frame(height: 44)
           Stat(symbol: "tennisball.fill", value: journal.count(.catches), label: "Catches")
+          Divider().frame(height: 44)
           Stat(symbol: "timer", value: journal.count(.focusMinutes), label: "Focus minutes")
+          Divider().frame(height: 44)
           Stat(symbol: "checkmark.circle.fill", value: journal.count(.cares), label: "Reminders done")
         }
+        .padding(.vertical, 14)
+        .glass(cornerRadius: 22)
 
-        Text("Coming up").font(.title3.weight(.semibold))
-        Card {
-          VStack(alignment: .leading, spacing: 12) {
-            if focus.active {
-              UpcomingRow(
-                symbol: "timer", title: "Focus session",
-                caption: focus.running ? "\(focus.clock) left" : "Paused at \(focus.clock)")
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
+          Card {
+            VStack(alignment: .leading, spacing: 12) {
+              PanelTitle("Coming up")
+              if focus.active {
+                UpcomingRow(
+                  symbol: "timer", title: "Focus session",
+                  caption: focus.running ? "\(focus.clock) left" : "Paused at \(focus.clock)")
+              }
+              UpcomingRow(symbol: "eye.fill", title: "Eye break", caption: routine.status)
+              let upcoming = reminders.upcoming()
+              ForEach(upcoming.prefix(4)) { r in
+                UpcomingRow(symbol: r.symbol, title: r.title, caption: reminders.caption(r))
+              }
+              if upcoming.count > 4 {
+                Text("+\(upcoming.count - 4) more").font(.callout).foregroundStyle(.secondary)
+              }
+              Button("Manage reminders…") { model.place = .reminders }.buttonStyle(.link)
             }
-            UpcomingRow(symbol: "eye.fill", title: "Eye break", caption: routine.status)
-            ForEach(reminders.items.filter(\.enabled).prefix(4)) { r in
-              UpcomingRow(symbol: r.symbol, title: r.title, caption: reminders.caption(r))
-            }
-            HStack {
-              Spacer()
-              Button("Manage reminders…") { model.place = .reminders }
-                .buttonStyle(.link)
+          }
+          Card {
+            VStack(alignment: .leading, spacing: 14) {
+              PanelTitle("What \(model.active.name) has learned")
+              LearnedRow(
+                symbol: "scope", title: "Focus spot",
+                detail: prefs.focusSpot.map { "During focus, I settle on \(actions.describeSpot($0))." }
+                  ?? "Drag me somewhere during a focus session to teach me a spot.",
+                forget: prefs.focusSpot == nil ? nil : { prefs.focusSpot = nil })
+              LearnedRow(
+                symbol: "sunrise", title: "Your day",
+                detail: !prefs.learnRhythm
+                  ? "Off. Turn it on in Settings."
+                  : rhythm.usualStart().flatMap { start in
+                    rhythm.usualStop().map {
+                      "You usually start around \(Rhythm.hourText(start)) and wrap up around \(Rhythm.hourText($0))."
+                    }
+                  } ?? "Still learning: \(rhythm.learnedDays()) of \(Rhythm.minimumDays) days so far.",
+                forget: rhythm.days.isEmpty ? nil : { rhythm.reset() })
+              if prefs.learnRhythm && !rhythm.days.isEmpty {
+                RhythmGraph(profile: rhythm.profile()).padding(.leading, 34)
+              }
+              LearnedRow(
+                symbol: "moon.stars", title: "Dream diary",
+                detail: diary.dreams.isEmpty
+                  ? "After a day together, I’ll dream about it overnight."
+                  : "\(diary.dreams.count) dream\(diary.dreams.count == 1 ? "" : "s") saved.",
+                forget: diary.dreams.isEmpty ? nil : { diary.forget() })
+              if !diary.dreams.isEmpty {
+                DisclosureGroup("Read past dreams", isExpanded: $showDiary) {
+                  VStack(alignment: .leading, spacing: 10) {
+                    ForEach(diary.dreams) { dream in
+                      VStack(alignment: .leading, spacing: 2) {
+                        Text(Journal.date(fromKey: dream.day)?.formatted(date: .abbreviated, time: .omitted) ?? dream.day)
+                          .font(.caption).foregroundStyle(.secondary)
+                        Text(dream.text).fixedSize(horizontal: false, vertical: true)
+                      }
+                    }
+                  }
+                  .padding(.top, 6)
+                }
+              }
             }
           }
         }
       }
       .padding(24)
-      .frame(maxWidth: 860)
+      .frame(maxWidth: 980)
       .frame(maxWidth: .infinity)
     }
+  }
+}
+
+private struct PanelTitle: View {
+  let text: String
+  init(_ text: String) { self.text = text }
+  var body: some View {
+    Text(text).font(.system(.title3, design: .rounded).weight(.bold))
+      .accessibilityAddTraits(.isHeader)
   }
 }
 
@@ -415,14 +679,14 @@ private struct Stat: View {
   let value: Int
   let label: String
   var body: some View {
-    Card {
-      VStack(alignment: .leading, spacing: 6) {
-        Image(systemName: symbol).foregroundStyle(Color.sage).font(.title3)
-        Text("\(value)").font(.system(size: 28, weight: .semibold, design: .rounded))
-          .monospacedDigit()
-        Text(label).font(.callout).foregroundStyle(.secondary)
+    VStack(spacing: 3) {
+      HStack(spacing: 6) {
+        Image(systemName: symbol).foregroundStyle(Color.sage).font(.system(size: 14, weight: .semibold))
+        Text("\(value)").font(.system(size: 26, weight: .bold, design: .rounded)).monospacedDigit()
       }
+      Text(label).font(.caption).foregroundStyle(.secondary)
     }
+    .frame(maxWidth: .infinity)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(value) \(label) today")
   }
@@ -436,7 +700,7 @@ private struct UpcomingRow: View {
     HStack(spacing: 12) {
       Image(systemName: symbol).foregroundStyle(.white).font(.system(size: 13, weight: .semibold))
         .frame(width: 28, height: 28)
-        .background(Color.sage, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(Color.sage, in: Circle())
       Text(title)
       Spacer()
       Text(caption).foregroundStyle(.secondary).monospacedDigit()
@@ -447,62 +711,332 @@ private struct UpcomingRow: View {
 // MARK: - Chat
 
 private struct ChatPage: View {
-  
+  static let end = "chat-end"
+
   @ObservedObject var chat: ChatLog
-  let name:String
+  @ObservedObject var model: HomeModel
+  @ObservedObject var prefs: Prefs
+  @ObservedObject var journal: Journal
+  let name: String
+  let landscape: NSImage
   let send: (String) -> Void
   @State private var draft = ""
   @FocusState private var typing: Bool
+  @State private var atBottom = true
+  /// 2.1.1: a reply that has arrived but is still being "typed", like Messages.
+  @State private var held: UUID?
+  @State private var lastPost = Date.distantPast
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// Show the typing dots while the model writes, or while a quick reply is being "typed".
+  var typingShown: Bool { model.thinking || held != nil }
   let suggestions = [
     "Play ball", "Come here", "Have a treat", "Tell me a joke", "Start a focus session",
     "Remind me to stretch every 45 minutes", "Take a nap",
   ]
   var body: some View {
+    GeometryReader { g in
+      // A scroll view that never scrolls: on macOS 26 the title bar only goes clear over one.
+      ScrollView {
+        HStack(alignment: .top, spacing: 16) {
+          conversation(compact: g.size.width <= 880).scrollDisabled(false)
+          if g.size.width > 880 {
+            ChatInspector(kind: model.active, journal: journal, landscape: landscape, smart: model.brain == .ready && prefs.smartChat)
+              .frame(width: 250)
+          }
+        }
+        .padding(16)
+        .frame(width: g.size.width, height: g.size.height)
+      }
+      .scrollDisabled(true)
+    }
+    .onAppear { typing = true }
+  }
+
+  func conversation(compact: Bool) -> some View {
     VStack(spacing: 0) {
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 10) {
-            ForEach(chat.lines) { line in ChatRow(line: line).id(line.id) }
-          }.padding(20)
+            ForEach(chat.lines) { line in
+              if line.id != held { ChatRow(line: line).id(line.id) }
+            }
+            if typingShown { TypingRow(kind: model.active).id("typing").transition(.opacity) }
+            // The list's bottom margin. Scrolling to it shows the newest message with breathing room,
+            // and its visibility tells us whether the reader has scrolled up to read.
+            Color.clear.frame(height: 10).id(ChatPage.end)
+              .onAppear { atBottom = true }
+              .onDisappear { atBottom = false }
+          }
+          .padding(.horizontal, 18).padding(.top, compact ? 80 : 64)
+          .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: typingShown)
         }
-        .onAppear { proxy.scrollTo(chat.lines.last?.id, anchor: .bottom) }
-        .onChange(of: chat.lines.count) { _ in
-          withAnimation(.easeOut(duration: 0.2)) {
-            proxy.scrollTo(chat.lines.last?.id, anchor: .bottom)
+        // Messages fade out under the status capsule instead of colliding with it.
+        .mask {
+          VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: compact ? 74 : 58)
+            Color.black
           }
         }
+        .onAppear { proxy.scrollTo(ChatPage.end, anchor: .bottom) }
+        // Watch the newest line, not the count: the count stops changing at the 200-line cap.
+        .onChange(of: chat.lines.last?.id) { _ in
+          holdIfTyping()
+          follow(proxy)
+        }
+        .onChange(of: typingShown) { _ in follow(proxy) }
       }
-      Divider()
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
           ForEach(suggestions, id: \.self) { s in
-            Button(s) { send(s) }.buttonStyle(.bordered).controlSize(.small)
+            Button(s) { post(s) }
+              .buttonStyle(PillButtonStyle())
+              .glass(in: Capsule(), interactive: true)
           }
-        }.padding(.horizontal, 16).padding(.top, 12)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+      }
+      // Fade the ends so a cut-off suggestion reads as "more this way".
+      .mask {
+        HStack(spacing: 0) {
+          LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 16)
+          Color.black
+          LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 44)
+        }
       }
       HStack(spacing: 8) {
         TextField("Message \(name)", text: $draft)
-          .textFieldStyle(.roundedBorder).controlSize(.large)
+          .textFieldStyle(.plain).font(.system(size: 14))
           .focused($typing)
           .onSubmit(submit)
+          .onReceive(model.$chatDraft) { text in
+            guard let text else { return }
+            draft = text
+            typing = true
+            DispatchQueue.main.async { model.chatDraft = nil }
+          }
           .help("Type, or use Dictation, then press Return")
+          .accessibilityLabel("Message \(name)")
         Button(action: submit) {
-          Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
+          Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+            .frame(width: 34, height: 34)
+            .background(Color.fern, in: Circle())
         }
-        .buttonStyle(.plain).foregroundStyle(Color.sage)
+        .buttonStyle(.plain)
+        .opacity(draft.trimmingCharacters(in: .whitespaces).isEmpty ? 0.45 : 1)
         .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
         .keyboardShortcut(.defaultAction)
         .accessibilityLabel("Send")
-      }.padding(16)
+      }
+      .padding(.leading, 18).padding(.trailing, 5).padding(.vertical, 5)
+      .glass(in: Capsule())
+      .padding([.horizontal, .bottom], 14)
     }
-    .onAppear { typing = true }
+    .background { Scenery(landscape: landscape, alignment: .center) }
+    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.35)))
+    .overlay(alignment: .top) {
+      if compact { profileHeader } else { statusCapsule }
+    }
   }
+
+  var smart: Bool { model.brain == .ready && prefs.smartChat }
+  var statusCapsule: some View {
+    HStack(spacing: 6) {
+      if smart {
+        Image(systemName: "apple.intelligence")
+        Text("Apple Intelligence, on this Mac")
+      } else {
+        Text("Scripted replies")
+      }
+    }
+    .font(.caption.weight(.semibold))
+    .padding(.horizontal, 12).padding(.vertical, 7)
+    .glass(in: Capsule())
+    .padding(.top, 14)
+  }
+  /// 2.1.1: who you're talking to, when the window is too narrow for the profile panel.
+  var profileHeader: some View {
+    let kind = model.active
+    return HStack(spacing: 10) {
+      Group {
+        if let face = kind.thumbnail { Image(nsImage: face).resizable().scaledToFill() } else { Image(systemName: "pawprint.fill") }
+      }
+      .frame(width: 34, height: 34).background(Color(red: 0.95, green: 0.76, blue: 0.48)).clipShape(Circle())
+      .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 6) {
+          Text(kind.name).font(.system(.headline, design: .rounded))
+          Text("\(Int(journal.happiness.rounded()))% happy · \(journal.treatsLeft) \(kind.vehicle ? "refuels" : "treats") left")
+            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
+        Text(kind.bio).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      Spacer(minLength: 4)
+      Image(systemName: smart ? "apple.intelligence" : "text.bubble")
+        .foregroundStyle(.secondary)
+        .help(smart ? "Apple Intelligence, on this Mac. Nothing you type leaves it." : "Scripted replies, on this Mac.")
+        .accessibilityLabel(smart ? "Apple Intelligence, on this Mac" : "Scripted replies")
+    }
+    .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 7)
+    .glass(in: Capsule())
+    .padding(.horizontal, 14).padding(.top, 12)
+    .accessibilityElement(children: .combine)
+  }
+
   func submit() {
     let line = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !line.isEmpty else { return }
     draft = ""
-    send(String(line.prefix(500)))
+    post(String(line.prefix(500)))
   }
+  /// Sending always jumps to the newest message, even if the reader had scrolled up.
+  func post(_ line: String) {
+    atBottom = true
+    lastPost = Date()
+    send(line)
+  }
+  /// A scripted reply lands instantly. Hold it back behind the typing dots for a beat that
+  /// grows a little with its length, so it reads like she typed it. Model replies already took
+  /// their time, so they show at once.
+  func holdIfTyping() {
+    guard let last = chat.lines.last, last.fromMeme else { return }
+    let waited = Date().timeIntervalSince(lastPost)
+    let beat = ChatPage.typingBeat(last.text) - waited
+    guard waited < 2, beat > 0.15 else { return }
+    held = last.id
+    DispatchQueue.main.asyncAfter(deadline: .now() + beat) {
+      if held == last.id { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { held = nil } }
+    }
+  }
+  static func typingBeat(_ text: String) -> Double { min(1.4, 0.55 + Double(text.count) * 0.008) }
+  func follow(_ proxy: ScrollViewProxy) {
+    guard atBottom else { return }
+    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+      proxy.scrollTo(ChatPage.end, anchor: .bottom)
+    }
+  }
+}
+
+/// 2.1.1: happiness, treats left and chats today, as in the design mockup.
+private struct ProfileStats: View {
+  @ObservedObject var journal: Journal
+  let kind: CompanionKind
+  var body: some View {
+    HStack(spacing: 0) {
+      item("\(Int(journal.happiness.rounded()))%", "happy")
+      Divider().frame(height: 26)
+      item("\(journal.treatsLeft)", kind.vehicle ? "refuels left" : "treats left")
+      Divider().frame(height: 26)
+      item("\(journal.count(.chats))", journal.count(.chats) == 1 ? "chat today" : "chats today")
+    }
+    .padding(.vertical, 8)
+    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+  }
+  func item(_ value: String, _ label: String) -> some View {
+    VStack(spacing: 1) {
+      Text(value).font(.system(size: 17, weight: .bold, design: .rounded)).monospacedDigit()
+      Text(label).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+    }
+    .frame(maxWidth: .infinity)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(value) \(label)")
+  }
+}
+
+/// Who you're talking to and what they can do, beside the chat in a wide window.
+private struct ChatInspector: View {
+  let kind: CompanionKind
+  @ObservedObject var journal: Journal
+  let landscape: NSImage
+  let smart: Bool
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      ZStack(alignment: .bottom) {
+        Scenery(landscape: landscape, alignment: .bottomLeading)
+        if let face = kind.thumbnail {
+          Image(nsImage: face).resizable().scaledToFit().frame(height: 130).padding(.bottom, 14)
+            .shadow(color: .brown.opacity(0.3), radius: 5, y: 3)
+        }
+      }
+      .frame(height: 190)
+      .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .firstTextBaseline) {
+          Text(kind.name).font(.system(.title3, design: .rounded).weight(.bold))
+          Spacer(minLength: 4)
+          Text(kind.species).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        Text(kind.bio).font(.callout).fixedSize(horizontal: false, vertical: true)
+      }
+      .padding(.horizontal, 6)
+      ProfileStats(journal: journal, kind: kind).padding(.horizontal, 6)
+      VStack(alignment: .leading, spacing: 9) {
+        Text("\(kind.name) can do this from chat").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        ability("bell.fill", "Set a reminder")
+        ability("timer", "Start or pause focus")
+        ability(kind.vehicle ? "fuelpump.fill" : "tennisball.fill", kind.vehicle ? "Play, refuel or rest" : "Play ball or take a nap")
+        ability("speaker.slash.fill", "Go quiet for a while")
+      }
+      .padding(.horizontal, 6)
+      Spacer(minLength: 0)
+      Text(smart ? "Replies are written on this Mac. Nothing you type leaves it." : "Replies are scripted on this Mac. Nothing you type leaves it.")
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 6)
+    }
+    .padding(12)
+    .frame(maxHeight: .infinity, alignment: .top)
+    .glass(cornerRadius: 26)
+  }
+  func ability(_ symbol: String, _ text: String) -> some View {
+    HStack(spacing: 10) {
+      Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.sage)
+        .frame(width: 26, height: 26).background(Color.sage.opacity(0.15), in: Circle())
+      Text(text).font(.callout)
+    }
+  }
+}
+
+/// Three dots in a glass bubble while the companion writes, like Messages.
+private struct TypingRow: View {
+  let kind: CompanionKind
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  var body: some View {
+    HStack(alignment: .bottom, spacing: 8) {
+      Group {
+        if let face = kind.thumbnail {
+          Image(nsImage: face).resizable().scaledToFill()
+        } else {
+          Image(systemName: "pawprint.fill")
+        }
+      }
+      .frame(width: 30, height: 30).background(Color(red: 0.95, green: 0.76, blue: 0.48)).clipShape(Circle())
+      .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 1.5))
+      TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { t in
+        let phase = t.date.timeIntervalSinceReferenceDate
+        HStack(spacing: 5) {
+          ForEach(0..<3, id: \.self) { i in
+            Circle().fill(Color.primary)
+              .frame(width: 8, height: 8)
+              .opacity(reduceMotion ? 0.5 : TypingRow.opacity(phase, i))
+              .offset(y: reduceMotion ? 0 : TypingRow.lift(phase, i))
+          }
+        }
+      }
+      .padding(.horizontal, 15).frame(height: 38)
+      .glass(cornerRadius: 18)
+      Spacer(minLength: 80)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(kind.name) is typing")
+  }
+  /// Each dot rises and brightens in turn, 1.2 s per wave.
+  static func wave(_ t: Double, _ i: Int) -> Double {
+    let x = (t / 1.2 - Double(i) * 0.16).truncatingRemainder(dividingBy: 1)
+    return x < 0.4 ? sin(x / 0.4 * .pi) : 0
+  }
+  static func opacity(_ t: Double, _ i: Int) -> Double { 0.32 + 0.5 * wave(t, i) }
+  static func lift(_ t: Double, _ i: Int) -> CGFloat { -3 * wave(t, i) }
 }
 
 private struct ChatRow: View {
@@ -517,22 +1051,32 @@ private struct ChatRow: View {
             Image(systemName: "pawprint.fill")
           }
         }
-        .frame(width: 28, height: 28).background(Color.sage.opacity(0.18)).clipShape(Circle())
+        .frame(width: 30, height: 30).background(Color(red: 0.95, green: 0.76, blue: 0.48)).clipShape(Circle())
+        .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 1.5))
         .accessibilityHidden(true)
       } else {
         Spacer(minLength: 80)
       }
-      Text(line.text)
-        .textSelection(.enabled)
-        .padding(.horizontal, 13).padding(.vertical, 8)
-        .foregroundStyle(line.fromMeme ? Color.primary : Color.white)
-        .background(
-          line.fromMeme ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.sage),
-          in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .frame(maxWidth: 440, alignment: line.fromMeme ? .leading : .trailing)
-        .accessibilityLabel((line.fromMeme ? line.kind.name + ": " : "You: ") + line.text)
+      Group {
+        if line.fromMeme {
+          Text(line.text).textSelection(.enabled)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .glass(cornerRadius: 18)
+        } else {
+          Text(line.text).textSelection(.enabled)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .foregroundStyle(.white)
+            .background(Color.fern, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+        }
+      }
+      .frame(maxWidth: 440, alignment: line.fromMeme ? .leading : .trailing)
       if line.fromMeme { Spacer(minLength: 80) }
     }
+    // 2.1.1: one element per row. A label on the selectable glass text alone made VoiceOver
+    // re-resolve labels recursively and crash in a long chat.
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel((line.fromMeme ? line.kind.name + ": " : "You: ") + line.text)
   }
 }
 
@@ -541,67 +1085,250 @@ private struct ChatRow: View {
 private struct FocusPage: View {
   @ObservedObject var focus: FocusSession
   @ObservedObject var prefs: Prefs
+  @ObservedObject var model: HomeModel
+  @ObservedObject var guardian: FocusGuard
+  @ObservedObject var portrait: PetPortrait
+  let landscape: NSImage
   let actions: HomeActions
+  @Environment(\.colorScheme) private var scheme
+  @State private var choosingLength = false
+  @State private var customLength = 40
+  /// Running apps that aren't distractions yet, alphabetically.
+  var candidates: [AppChoice] {
+    AppChoice.running()
+      .filter { !prefs.distractions.contains($0.id) }
+      .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+  }
+  var guardStatus: String {
+    let treat = model.active.persona.treat
+    if guardian.gone { return "The \(treat) is gone." }
+    switch guardian.bites {
+    case 0: return "The \(treat) is safe so far."
+    case 1: return "One bite taken."
+    default: return "\(guardian.bites) bites taken. Careful."
+    }
+  }
   var body: some View {
     ScrollView {
-      VStack(spacing: 26) {
-        ZStack {
-          Circle().stroke(.quaternary, lineWidth: 14)
-          Circle().trim(from: 0, to: focus.active ? focus.progress : 0)
-            .stroke(Color.sage, style: StrokeStyle(lineWidth: 14, lineCap: .round))
-            .rotationEffect(.degrees(-90))
-            .animation(.linear(duration: 0.9), value: focus.progress)
-          VStack(spacing: 4) {
-            Text(focus.clock).font(.system(size: 56, weight: .semibold, design: .rounded))
-              .monospacedDigit()
-            Text(focus.running ? "Focusing" : focus.active ? "Paused" : "Ready when you are")
-              .foregroundStyle(.secondary)
-          }
-        }
-        .frame(width: 250, height: 250)
-        .accessibilityElement(children: .combine)
-
-        Picker(
-          "Length",
-          selection: Binding(get: { focus.length }, set: { focus.setLength($0) })
-        ) {
-          ForEach([15, 25, 50, 90], id: \.self) { Text("\($0) min").tag($0) }
-        }
-        .pickerStyle(.segmented).labelsHidden().frame(width: 340).disabled(focus.active)
-
-        HStack(spacing: 12) {
-          if !focus.active {
-            Button(action: actions.startFocus) {
-              Label("Start focus", systemImage: "play.fill").frame(minWidth: 140)
-            }.buttonStyle(.borderedProminent)
-          } else {
-            Button {
-              focus.running ? focus.pause() : focus.start()
-            } label: {
-              Label(
-                focus.running ? "Pause" : "Resume",
-                systemImage: focus.running ? "pause.fill" : "play.fill"
-              ).frame(minWidth: 110)
-            }.buttonStyle(.borderedProminent)
-            Button(role: .destructive, action: actions.endFocus) {
-              Label("End", systemImage: "stop.fill").frame(minWidth: 80)
-            }
-          }
-        }.controlSize(.large)
-
-        Form {
-          Toggle("Hold reminders until the session ends", isOn: $prefs.holdDuringFocus)
-        }
-        .formStyle(.grouped).scrollDisabled(true).frame(width: 440, height: 70)
-
-        Text(
-          "Your companion settles down beside you and cheers when you finish. The time also shows in the menu bar."
-        )
-        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        .frame(maxWidth: 420)
+      VStack(spacing: 18) {
+        scene
+          .frame(height: 400)
+          .overlay(alignment: .bottom) { controls.offset(y: 22) }
+          .padding(.bottom, 24)
+        settings
+        Text("\(model.active.name) settles down beside you and cheers when you finish. The time also shows in the menu bar.")
+          .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+          .padding(.horizontal, 14).padding(.vertical, 8)
+          .glass(cornerRadius: 14)
       }
-      .padding(32).frame(maxWidth: .infinity)
+      .padding(24)
+      .frame(maxWidth: 980)
+      .frame(maxWidth: .infinity)
     }
+  }
+
+  /// The window seat with the timer in a glass lens, the companion on the sill and the guarded treat.
+  var scene: some View {
+    GeometryReader { g in
+      let lens: CGFloat = max(200, min(270, g.size.height - 90, g.size.width * 0.42))
+      let side = (g.size.width - lens) / 2
+      // 2.1.1: the card needs 170 pt beside the lens; with less it becomes a capsule up top.
+      let roomy = side - 28 >= 170
+      ZStack {
+        Scenery(landscape: landscape)
+        if let frame = portrait.frame {
+          Image(nsImage: frame).resizable().scaledToFit()
+            .frame(width: min(side - 24, 190), height: g.size.height * 0.46)
+            .shadow(color: .brown.opacity(0.32), radius: 6, y: 4)
+            .position(x: side / 2, y: g.size.height * 0.89 - g.size.height * 0.23)
+            .accessibilityLabel(model.active.name + ", " + portrait.activity)
+        }
+        timer.frame(width: lens, height: lens)
+          .position(x: g.size.width / 2, y: g.size.height / 2 - 8)
+        if prefs.guardTreat {
+          if roomy {
+            treatCard.frame(width: min(210, side - 28))
+              .position(x: g.size.width - side / 2, y: g.size.height * 0.5)
+          } else {
+            treatCapsule
+              .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+              .padding(14)
+          }
+        }
+      }
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.35)))
+  }
+
+  var timer: some View {
+    ZStack {
+      Circle().stroke(.white.opacity(0.55), lineWidth: 10).padding(16)
+      Circle().trim(from: 0, to: focus.active ? 1 - focus.progress : 1)
+        .stroke(focus.active ? Color.fern : Color.white.opacity(0.0), style: StrokeStyle(lineWidth: 10, lineCap: .round))
+        .rotationEffect(.degrees(-90))
+        .padding(16)
+        .animation(.linear(duration: 0.9), value: focus.progress)
+      VStack(spacing: 4) {
+        Text(focus.clock).font(.system(size: 60, weight: .bold, design: .rounded)).monospacedDigit()
+        Text(focus.running ? "left of \(focus.length) minutes" : focus.active ? "Paused" : "Ready when you are")
+          .font(.callout.weight(.semibold))
+      }
+      .shadow(color: scheme == .dark ? .black.opacity(0.35) : .white.opacity(0.6), radius: scheme == .dark ? 3 : 0, y: 1)
+    }
+    .lens()
+    .accessibilityElement(children: .combine)
+  }
+
+  var treatCard: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        Text(model.active.persona.treatEmoji).font(.system(size: 20))
+          .frame(width: 34, height: 34)
+          .background(Color(red: 0.95, green: 0.76, blue: 0.48), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        Text(guardian.active ? "Treat guarded" : "Guards the treat").font(.system(.headline, design: .rounded))
+      }
+      Text(guardian.active ? guardStatus : "During focus, distracting apps cost the \(model.active.persona.treat) a bite.")
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .glass(cornerRadius: 20)
+    .accessibilityElement(children: .combine)
+  }
+
+  /// The treat card's short form for a narrow window.
+  var treatCapsule: some View {
+    HStack(spacing: 7) {
+      Text(model.active.persona.treatEmoji)
+      Text(guardian.active ? guardStatus : "Guards the \(model.active.persona.treat)")
+        .font(.callout.weight(.semibold)).lineLimit(1)
+    }
+    .padding(.horizontal, 12).padding(.vertical, 7)
+    .glass(in: Capsule())
+    .help("During focus, distracting apps cost the \(model.active.persona.treat) a bite.")
+    .accessibilityElement(children: .combine)
+  }
+
+  var isCustom: Bool { !FocusSession.presets.contains(focus.length) }
+
+  /// 2.1.1: any length from 5 minutes to 3 hours.
+  var lengthChooser: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Focus length").font(.system(.headline, design: .rounded))
+      HStack(spacing: 8) {
+        TextField("Minutes", value: $customLength, format: .number)
+          .textFieldStyle(.roundedBorder).frame(width: 64).multilineTextAlignment(.trailing)
+          .onSubmit(setCustom)
+          .accessibilityLabel("Minutes")
+        Text("minutes")
+        Stepper("Minutes", value: $customLength, in: FocusSession.lengths, step: 5).labelsHidden()
+      }
+      Text("Anywhere from 5 minutes to 3 hours.").font(.caption).foregroundStyle(.secondary)
+      HStack {
+        Spacer()
+        Button("Cancel") { choosingLength = false }.keyboardShortcut(.cancelAction)
+        Button("Set", action: setCustom).keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(16)
+    .frame(width: 260)
+  }
+  func setCustom() {
+    focus.setLength(customLength)
+    choosingLength = false
+  }
+
+  @ViewBuilder var controls: some View {
+    GlassGroup {
+      HStack(spacing: 2) {
+        if !focus.active {
+          ForEach(FocusSession.presets, id: \.self) { m in
+            Button("\(m) min") { focus.setLength(m) }
+              .buttonStyle(PillButtonStyle(fill: focus.length == m ? Color.fern : nil))
+              .accessibilityAddTraits(focus.length == m ? .isSelected : [])
+          }
+          Button {
+            customLength = focus.length
+            choosingLength = true
+          } label: {
+            if isCustom { Text("\(focus.length) min") } else { Label("Custom", systemImage: "slider.horizontal.3") }
+          }
+          .buttonStyle(PillButtonStyle(fill: isCustom ? Color.fern : nil))
+          .help("Choose any length")
+          .accessibilityLabel(isCustom ? "Custom, \(focus.length) minutes" : "Custom length")
+          .accessibilityAddTraits(isCustom ? .isSelected : [])
+          .popover(isPresented: $choosingLength, arrowEdge: .bottom) { lengthChooser }
+          Divider().frame(height: 22).padding(.horizontal, 4)
+          Button(action: actions.startFocus) { Label("Start focus", systemImage: "play.fill") }
+            .buttonStyle(PillButtonStyle(prominent: true))
+        } else {
+          Button {
+            focus.running ? focus.pause() : focus.start()
+          } label: {
+            Label(focus.running ? "Pause" : "Resume", systemImage: focus.running ? "pause.fill" : "play.fill")
+          }
+          .buttonStyle(PillButtonStyle(prominent: true))
+          Button(action: actions.endFocus) { Label("End", systemImage: "stop.fill") }
+            .buttonStyle(PillButtonStyle())
+        }
+      }
+      .padding(5)
+      .fixedSize()
+      .glass(in: Capsule())
+    }
+  }
+
+  var settings: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Toggle("Hold reminders until the session ends", isOn: $prefs.holdDuringFocus)
+      Divider()
+      Toggle(isOn: $prefs.guardTreat) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("\(model.active.name) guards the \(model.active.persona.treat) \(model.active.persona.treatEmoji)")
+          Text("Opening a distracting app costs a bite, at most one a minute. Finish with it whole and you share it.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      if guardian.active {
+        Label(guardStatus, systemImage: guardian.bites == 0 ? "checkmark.shield" : "exclamationmark.shield")
+          .foregroundStyle(guardian.bites == 0 ? Color.sage : .orange)
+      }
+      if prefs.guardTreat {
+        Divider()
+        Text("Distracting apps").font(.system(.headline, design: .rounded))
+        if prefs.distractions.isEmpty {
+          Text("None yet. Add the apps that tend to pull you away.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        ForEach(prefs.distractions.map(AppChoice.named)) { app in
+          HStack(spacing: 8) {
+            if let icon = app.icon {
+              Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+            }
+            Text(app.name)
+            Spacer()
+            Button {
+              prefs.distractions.removeAll { $0 == app.id }
+            } label: {
+              Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless).help("Remove").accessibilityLabel("Remove \(app.name)")
+          }
+        }
+        Menu {
+          ForEach(candidates) { app in
+            Button(app.name) { prefs.distractions.append(app.id) }
+          }
+        } label: {
+          Label("Add app", systemImage: "plus")
+        }
+        .menuStyle(.borderlessButton).fixedSize().disabled(candidates.isEmpty)
+      }
+    }
+    .padding(18)
+    .frame(maxWidth: 560, alignment: .leading)
+    .glass(cornerRadius: 22)
   }
 }
 
@@ -681,6 +1408,7 @@ private struct RemindersPage: View {
       }
     }
     .formStyle(.grouped)
+    .seeThrough()
   }
 }
 
@@ -716,7 +1444,7 @@ private struct ReminderRow: View {
           value: Binding(
             get: { reminder.minutes },
             set: { var r = reminder; r.minutes = $0; reminders.update(r) }),
-          in: 1...600, step: 5
+          in: 1...CareReminder.maxRepeatMinutes, step: 5
         )
         .labelsHidden()
       }
@@ -745,6 +1473,7 @@ private struct ReminderRow: View {
 private struct SettingsPage: View {
   @ObservedObject var prefs: Prefs
   @ObservedObject var model: HomeModel
+  @ObservedObject var rhythm: Rhythm
   let actions: HomeActions
   @State private var loginError: String?
   var body: some View {
@@ -764,6 +1493,62 @@ private struct SettingsPage: View {
         }
         .disabled(prefs.quiet)
         Toggle("Read replies aloud", isOn: $prefs.spoken)
+      }
+      Section("Manners") {
+        Toggle(isOn: $prefs.mannerly) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Step away during calls and full-screen apps")
+            Text(
+              "Hides while your camera is on and leaves any display showing a full-screen app. Reminders wait until \(model.active.name) is back."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        Toggle("Leave \(model.active.persona.trail.label)", isOn: $prefs.trails)
+        Toggle(isOn: $prefs.dancesToMusic) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Dance when music plays")
+            Text("Works with Music and Spotify.").font(.caption).foregroundStyle(.secondary)
+          }
+        }
+      }
+      Section {
+        Toggle(isOn: $prefs.smartChat) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Smarter chat with Apple Intelligence")
+            Text(
+              model.brain == .ready
+                ? "\(model.active.name) writes replies and dreams on this Mac and can set reminders, start focus and more from what you say. Scripted replies take over if it can’t."
+                : model.brain.note
+            )
+            .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .disabled(model.brain != .ready)
+      } header: {
+        Text("Chat")
+      }
+      Section {
+        Toggle(isOn: $prefs.learnRhythm) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Learn my daily rhythm")
+            Text(
+              "\(model.active.name) notices the hours you’re at your desk, then greets you in the morning and nudges you when you work late. Kept on this Mac for 14 days."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        if prefs.learnRhythm && rhythm.learnedDays() == 0 {
+          Text("Your usual hours appear here after your first full day.")
+            .font(.caption).foregroundStyle(.secondary)
+        } else if prefs.learnRhythm {
+          RhythmGraph(profile: rhythm.profile())
+          LabeledContent("Learned from \(rhythm.learnedDays()) day\(rhythm.learnedDays() == 1 ? "" : "s")") {
+            Button("Reset", role: .destructive) { rhythm.reset() }.disabled(rhythm.days.isEmpty)
+          }
+        }
+      } header: {
+        Text("Your day")
       }
       Section("On your desktop") {
         Picker("Size", selection: $prefs.size) {
@@ -810,5 +1595,6 @@ private struct SettingsPage: View {
       }
     }
     .formStyle(.grouped)
+    .seeThrough()
   }
 }
