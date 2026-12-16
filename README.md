@@ -1,7 +1,7 @@
 # meme for macOS 🐾
 
 <p>
-  <img alt="Version 2.1.1" src="https://img.shields.io/badge/version-2.1.1-7a9e7e">
+  <img alt="Version 2.2" src="https://img.shields.io/badge/version-2.2-7a9e7e">
   <img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-black?logo=apple">
   <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-arm64-555">
   <img alt="Apple Intelligence, on device" src="https://img.shields.io/badge/Apple%20Intelligence-on%20device-8a63d2">
@@ -14,9 +14,27 @@ A little illustrated cat who walks across your monitors, chases a ball, and occa
 
 [Watch the full demo (22 seconds, MP4)](docs/images/meme-demo.mp4)
 
-**[Download for Apple Silicon](https://github.com/alenjosesr/meme/releases/latest)** · [What's new](#whats-new-in-211) · [Installation](#install-on-your-mac) · [Build from source](#build-from-source)
+**[Download for Apple Silicon](https://github.com/alenjosesr/meme/releases/latest)** · [What's new](#whats-new-in-22) · [Installation](#install-on-your-mac) · [Build from source](#build-from-source)
 
 ![The Companion page in Liquid Glass: meme on the sunlit window seat with her name, her last words and a floating bar of care buttons, over the blurred painting](docs/images/glass-companion.png)
+
+## What's new in 2.2
+
+- **She sits on your windows.** When the front window leaves room above it, she hops up, strolls along the top edge and settles. Nudge the window and she rides along. Move or close it and she tumbles off and lands on her feet. Choose **Sit on my window** in the paw menu, or drop her just above a window, to put her there yourself.
+- **Laser pointer.** Hold ⌥⌘ and move the pointer. A red dot follows it, and she sprints after it and leaps when it's close.
+- **Your week together.** A card on the Companion page sums up last week: focus, breaks, reminders, catches and treats, your focus day by day, and her best dream.
+- **She feels your Mac.** She says something when your Mac runs hot or the battery drops to 20%. Once, not all day.
+- **Each has a switch.** Sitting on windows, the laser and the Mac reactions can be turned off in Settings, under On your desktop.
+
+### Also new since 2.1.1
+
+- **Everything lines up.** Every page shares one column, so edges no longer jump as you move between pages. Collection always shows four companions to a row.
+- **Fits a small window.** The Companion scene shrinks with the window, so the care buttons stay in view. Last night's dream is one line until you press **Read**.
+- **What she really said.** The bubble on the Companion page shows her latest words from your desktop, and goes away after 10 minutes.
+- **Switch from the name tag.** Click her name for a menu of all 13 companions.
+- **Straight answers about your day.** Ask "What's coming up?" or "What time do I usually start?" in Chat and the answer comes from your own reminders and routine.
+- **Chat suggestions under More.** Suggestions that don't fit are in a **More** menu instead of cut off at the edge.
+- **VoiceOver.** Switches in Settings have names, and decorative icons are skipped.
 
 ## What's new in 2.1.1
 
@@ -205,6 +223,8 @@ All 13 companions use illustrated artwork, and each has its own personality, tre
 >
 > The one network request is the update check: once a day meme asks GitHub for the newest version number (`api.github.com/repos/alenjosesr/meme/releases/latest`), with no cookies and nothing about you. Turn it off in **Settings → About → Check for updates**.
 
+To sit on a window, meme reads where windows are and how big they are. It never reads their titles or contents. The laser checks only whether ⌥ and ⌘ are held, not what you type.
+
 ## Build from source
 
 Open `meme.xcodeproj` in Xcode, select the **meme** scheme and **My Mac**, then press **⌘R**. Alternatively, use a Mac with the Xcode Command Line Tools installed and run these commands from the repository root.
@@ -258,7 +278,25 @@ Test the credentials under **Actions → Apple Silicon release → Run workflow*
 
 </details>
 
+### Use your own artwork
+
+Give any companion except meme your own pictures, on your Mac only:
+
+```sh
+Tools/use-artwork.sh fox standing.png waving.png running.png landing.png
+```
+
+Use one to four PNGs with a transparent background, facing right. They go to `~/Library/Application Support/meme/Art`, never into the app or a download. `Tools/use-artwork.sh fox --remove` brings the built-in pictures back. Use only pictures you have the right to use.
+
 ## Release history
+
+<details>
+<summary><b>2.2</b>: windows, a laser pointer and your week</summary>
+
+<br>
+
+She sits on your windows and tumbles off when they move, chases a laser dot while you hold ⌥⌘, sums up your week, and notices when your Mac is hot or low on battery. Pages line up, the Companion scene fits a small window, her speech bubble shows her latest words, the name tag is a companion menu, and Chat answers schedule questions from saved facts.
+</details>
 
 <details>
 <summary><b>2.1.1</b>: typing dots, profiles and custom focus</summary>

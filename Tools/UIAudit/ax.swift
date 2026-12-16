@@ -1,9 +1,10 @@
 import AppKit
 import ApplicationServices
-// ax dump | ax set <text> | ax press <label>   (meme's titled window)
+// MEME_ID picks the copy to drive (default: the installed one).
+// ax menu <menu> <item> | ax windows | ax size W H | ax pos X Y | ax dump | ax set <text> | ax press <label>   (meme's titled window)
 setbuf(stdout, nil)
 let args = CommandLine.arguments
-guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle(path: "/Applications/meme.app")!.bundleIdentifier!).first else { print("not running"); exit(1) }
+guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: ProcessInfo.processInfo.environment["MEME_ID"] ?? "local.memecat.desktop").first else { print("not running"); exit(1) }
 let root = AXUIElementCreateApplication(app.processIdentifier)
 func attr(_ e: AXUIElement, _ a: String) -> AnyObject? { var v: AnyObject?; AXUIElementCopyAttributeValue(e, a as CFString, &v); return v }
 func str(_ e: AXUIElement, _ a: String) -> String { (attr(e, a) as? String) ?? "" }
@@ -13,6 +14,17 @@ func frame(_ e: AXUIElement) -> CGRect {
   if let v = attr(e, kAXPositionAttribute), CFGetTypeID(v) == AXValueGetTypeID() { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
   if let v = attr(e, kAXSizeAttribute), CFGetTypeID(v) == AXValueGetTypeID() { AXValueGetValue(v as! AXValue, .cgSize, &s) }
   return CGRect(origin: p, size: s)
+}
+if args.count > 2, args[1] == "menu" {
+  // Presses a menu-bar item by its titles, e.g. "Go" "Focus", without opening the menu.
+  var level = [attr(root, kAXMenuBarAttribute) as! AXUIElement]
+  var hit: AXUIElement?
+  for title in args.dropFirst(2) {
+    hit = level.flatMap(kids).flatMap { str($0, kAXRoleAttribute) == "AXMenu" ? kids($0) : [$0] }.first { str($0, kAXTitleAttribute) == title }
+    guard let h = hit else { print("no menu item \(title)"); exit(1) }
+    level = [h]
+  }
+  exit(AXUIElementPerformAction(hit!, kAXPressAction as CFString) == .success ? 0 : 1)
 }
 let windows = (attr(root, kAXWindowsAttribute) as? [AXUIElement]) ?? []
 guard let win = windows.first(where: { !str($0, kAXTitleAttribute).isEmpty }) else { print("no window"); exit(1) }
@@ -30,9 +42,22 @@ case "scroll":
   } else { print("no scroll bar") }
 case "press":
   let label = args[2]
-  if let b = all.first(where: { let r = str($0.0, kAXRoleAttribute); return (r == "AXButton" || r == "AXCheckBox" || r == "AXRadioButton") && (str($0.0, kAXDescriptionAttribute) == label || str($0.0, kAXTitleAttribute) == label) })?.0 {
+  if let b = all.first(where: { let r = str($0.0, kAXRoleAttribute); return (r == "AXButton" || r == "AXCheckBox" || r == "AXRadioButton" || r == "AXMenuButton" || r == "AXPopUpButton" || r == "AXMenuItem") && (str($0.0, kAXDescriptionAttribute) == label || str($0.0, kAXTitleAttribute) == label) })?.0 {
     print(AXUIElementPerformAction(b, kAXPressAction as CFString) == .success ? "pressed" : "failed")
   } else { print("no button \(label)") }
+case "size":
+  var v = CGSize(width: Double(args[2])!, height: Double(args[3])!)
+  AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &v)!)
+case "pos":
+  var v = CGPoint(x: Double(args[2])!, y: Double(args[3])!)
+  AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &v)!)
+case "windows":
+  // id, width, height, layer of every window of this copy of meme that's on screen
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  for w in list where (w[kCGWindowOwnerPID as String] as? pid_t) == app.processIdentifier {
+    let b = w[kCGWindowBounds as String] as! [String: Any]
+    print(w[kCGWindowNumber as String]!, b["Width"]!, b["Height"]!, w[kCGWindowLayer as String]!)
+  }
 default:
   print("window:", str(win, kAXTitleAttribute))
   for (e, d) in all {

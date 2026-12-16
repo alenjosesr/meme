@@ -28,16 +28,18 @@ Each idea was scored 1–5 on three things, then ordered by score and by what it
 | A personality for each companion | 4 | 3 | 4 | 11 | 2.0 |
 | Liquid Glass redesign | 4 | 4 | 5 | 13 | 2.1 |
 | Typing dots, profile, wrapping, custom focus | 4 | 4 | 5 | 13 | 2.1.1 |
+| Aligned pages, real last words, name menu | 4 | 4 | 5 | 13 | 2.1.2 |
 | Laser pointer | 3 | 4 | 5 | 12 | 2.2 |
+| Weekly recap | 4 | 4 | 5 | 13 | 2.2 |
 | Window perching | 5 | 2 | 4 | 11 | 2.2 |
-| Hide and seek | 4 | 2 | 4 | 10 | 2.2 |
-| Siri, Shortcuts and Focus modes | 4 | 2 | 3 | 9 | 2.2 |
+| Hide and seek | 4 | 2 | 4 | 10 | Later |
+| Siri, Shortcuts and Focus modes | 4 | 2 | 3 | 9 | Later |
 | Walks onto another Mac | 5 | 1 | 3 | 9 | 2.3 |
 | Stretch with me | 3 | 2 | 3 | 8 | Later |
 | Time capsule | 3 | 4 | 5 | 12 | Later |
-| Reflects your Mac's health | 3 | 4 | 5 | 12 | Later |
+| Reflects your Mac's health | 3 | 4 | 5 | 12 | 2.2 |
 
-Time capsule and the Mac-health reactions score well but add the least to the core promise, so they wait until a slow week.
+The time capsule scores well but adds the least to the core promise, so it waits until a slow week.
 
 ## Feasibility already checked on this Mac (December 9, 2026)
 
@@ -204,21 +206,35 @@ The audit in `docs/UI-AUDIT-2.1.md` found 20 gaps; the owner added four of their
 
 **Validated:** smoke test (new checks for focus lengths, wrapping and bios) and both builds. In the real window, in Dark and Light Mode at 780, 940 and 1412 pt wide: the typing dots, the profile header and panel, a wrapped desktop bubble, the Custom popover setting 40 minutes, and 14 more chat messages followed by accessibility reads of every page with no crash.
 
-**Next:** audit items 5–7, 10–20 (layout widths, the compact dream card, her real last words, the name-tag menu and the polish list).
+## 2.1.2 Aligned and honest (built December 16, 2026)
+
+Closes audit items 5–8, 10, 11, 19 and 20: one page column, a Companion scene that fits the minimum window, a one-line dream, her latest words, the name-tag menu, no repeated mood or treat status, **More** suggestions, quiet icons for VoiceOver, and schedule answers from saved facts.
+
+**Validated:** smoke test, both builds, and 32 of 32 lines in `--brain-eval`. All six pages in the real window at 780, 940 and 1400 pt wide, in Dark and Light Mode, in a separate copy of the app (`Tools/UIAudit/ui.sh`).
+
+**Next:** the audit's polish list (12–18).
 
 ---
 
-## 2.2 Delight on your desktop
+## 2.2 Delight on your desktop (built December 16, 2026)
 
-- **Laser pointer.** Hold ⌥⌘ while moving the mouse and your cursor becomes a red dot that she chases.
-- **Window perching.** She sits on the top edge of the front window and walks along it. If you move or close the window she tumbles off and lands on her feet. She never perches during calls or full screen.
-- **Hide and seek.** An optional game during breaks. She hides behind a window with only her tail showing, and the tail twitches faster as your pointer gets closer. Finding her earns a heart.
-- **Siri, Shortcuts and Focus modes.** Phrases like "Tell meme I'm focusing" or "Give meme a treat", and a Focus filter so Work Focus puts her in quiet mode. This depends on the App Intents build check described above.
+- **Window perching**, with a walk along the edge, small nudges ridden out, and a tumble when the window moves, closes or gets covered.
+- **Laser pointer** on ⌥⌘.
+- **Your week together**, a recap of the last calendar week.
+- **Mac health**: one line when the Mac is hot or the battery reaches 20%.
+- **Your own artwork**, kept on your Mac by `Tools/use-artwork.sh`.
 
-**How to validate:**
-- Perching: move, resize, minimize and close the window she's on, across all three displays, and she must never float in mid-air or get stuck.
-- Hide and seek: she must always be findable, with some of her visible on screen.
-- Shortcuts: each phrase works from the Shortcuts app.
+**Validated:** smoke test and both builds. In the real window: climbing from across the display, strolling, a 10 pt nudge, a tumble, the dot and chase (`--laser-demo`), the recap with real history, and the new switches.
+
+**Still to check by hand:** holding ⌥⌘ on a real keyboard, and daily use on a Mac where windows aren't full height. A full-height window has no room above it, so she stays on the floor.
+
+**Moved to later:** hide and seek (builds on perching), and Siri, Shortcuts and Focus modes (needs the App Intents build check).
+
+---
+
+## Next: a second pet
+
+Two companions at once: they chase each other, nap together and share the ball. The audit's polish list (12–18) goes with it.
 
 ---
 

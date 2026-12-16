@@ -2,7 +2,7 @@
 
 December 10, 2026. Tested the installed 2.1 (build 16) in the real My Companion window, from a user's point of view.
 
-## Status after 2.1.1 (December 10, 2026)
+## Status after 2.1.2 (December 16, 2026)
 
 | Finding | Status |
 | --- | --- |
@@ -10,9 +10,16 @@ December 10, 2026. Tested the installed 2.1 (build 16) in the real My Companion 
 | 2. Mood and Today numbers missing | Not a bug. The audit tool hid labelled groups; they are there (as `AXUnknown` with a description) |
 | 3. Treat card breaks in a narrow window | Fixed. Becomes a capsule at the top of the scene |
 | 4. Message field has no name | Fixed. Each chat line is also read once |
-| 8. Suggestions cut off | Ends now fade |
+| 8. Suggestions cut off | Fixed in 2.1.2. The rest are under More |
 | 9. Messages slide under the status line | Top edge now fades |
-| 5–7, 10–20 | Still open, planned for 2.1.2 and 2.2 below |
+| 5. Different widths on each page | Fixed in 2.1.2, with one limit: macOS caps a grouped Form at 704 pt, so on a wide window Reminders and Settings are narrower, centered on the same line |
+| 6. Care buttons below the fold | Fixed in 2.1.2 |
+| 7. Stale words in the bubble | Fixed in 2.1.2 |
+| 10. Name tag promises a menu | Fixed in 2.1.2. It is one |
+| 11. Repeated mood and treat status | Fixed in 2.1.2 |
+| 19. Symbol names read aloud | Fixed in 2.1.2 |
+| 20. Schedule questions dodged | Fixed in 2.1.2 |
+| 12–18 | Still open, planned for the release after 2.2 |
 
 The owner's own four, also in 2.1.1: typing dots in Chat, the profile from the mockup (personality line, happiness, treats left, chats today), desktop speech that wraps into an even block, and a custom focus length (5 minutes to 3 hours, remembered).
 

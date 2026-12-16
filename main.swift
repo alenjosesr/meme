@@ -30,6 +30,23 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let treatView = TreatView()
   lazy var treatPanel = Overlay(size: NSSize(width: 46, height: 46), view: treatView)
   var presence = Presence()
+  // 2.2: sitting on windows, the laser pointer and the Mac's health.
+  var spotter = WindowSpotter()
+  var perch: Ledge?
+  var air: Airborne?
+  /// She's on her way to stand under a window, to jump up once she's there.
+  var headingForLedge = false
+  var lastFooting = 0.0, leavePerchAt = 0.0
+  var laserInput: () -> (held: Bool, at: CGPoint) = { (laserKeysDown(), NSEvent.mouseLocation) }
+  let laserView = LaserView()
+  lazy var laserPanel = Overlay(size: NSSize(width: LaserView.size, height: LaserView.size), view: laserView)
+  var laserOn = false, laserPounces = 0, nextLaserPlan = 0.0, nextPounce = 0.0
+  var laserHeld: (since: Double, at: CGPoint)?
+  var laserTimer: Timer?
+  var health = MacHealth()
+  var feelings = MacFeelings()
+  var nextHealthCheck = 0.0
+  var deskVoice: DeskVoice { homeModel.active.deskVoice }
   enum Shy { case call, fullScreen }
   var shy: Shy?
   var coveredDisplays: [Int] = []
@@ -80,6 +97,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       activity = "Guarding the \(persona.treat)"
     case _ where focus.running: activity = "Guarding your focus"
     case _ where dancing: activity = "Dancing to the music"
+    case _ where laserOn: activity = "Chasing the red dot"
+    case _ where perch != nil && !napping: activity = "Sitting on your window"
     case (_, true, _, _): activity = homeModel.active.vehicle ? "Taking a pit stop":"Curled up for a nap"
     case (_, _, true, _): activity = "Playing fetch"
     case (_, _, _, "running-left"), (_, _, _, "running-right"): activity = homeModel.active.travelActivity
@@ -88,6 +107,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case (_, _, _, "review"): activity = "Inspecting your work"
     default: activity = "Keeping you company"
     }
+    portrait.forgetOldWords()
     portrait.update(
       frame: petView.picture ?? art["idle"]?.first, activity: activity, sleeping: napping)
   }
@@ -202,6 +222,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     add(pet, "Toss a Ball", #selector(toss), "b")
     add(pet, "Give a Treat", #selector(treat), "t", [.command, .shift])
     add(pet, "Come Here", #selector(come), "j")
+    add(pet, "Sit on Window or Hop Down", #selector(toggleWindowSeat), "u", [.command, .shift])
     add(pet, "Nap or Wake", #selector(toggleNap), "n", [.command, .shift])
     pet.addItem(.separator())
     add(pet, "Start or End Focus", #selector(toggleFocus), "f", [.command, .shift])
@@ -370,7 +391,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var held: Bool { quiet || shy != nil || (focus.running && prefs.holdDuringFocus) }
   var scale: CGFloat { prefs.scale }
   func applyPrefs() {
-    for panel in [pet, toy, bubble, reminder, treatPanel] + trailPanels {
+    if !prefs.perches { hopDown() }
+    for panel in [pet, toy, bubble, reminder, treatPanel, laserPanel] + trailPanels {
       if prefs.keepOnDesktop {
         panel.collectionBehavior.insert(.stationary)
       } else {
@@ -398,6 +420,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     ballView.ball = true
     bubble.ignoresMouseEvents = true
+    laserPanel.ignoresMouseEvents = true
     ballView.setAccessibilityLabel("Throwable ball")
     petView.pressed = { [weak self] p in self?.startDrag(p, ball: false) }
     petView.droppedText = { [weak self] text in self?.receiveNote(text) }
@@ -459,6 +482,19 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       checkForUpdates()
       updateTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.checkForUpdates() }
     }
+    // Sits on My Companion even when another app is in front, for checks that shouldn't take focus.
+    if CommandLine.arguments.contains("--own-window") {
+      let me = ProcessInfo.processInfo.processIdentifier
+      spotter = WindowSpotter(windows: { WindowSpotter.onScreen().filter { $0.pid == me } }, front: { me })
+    }
+    if CommandLine.arguments.contains("--laser-demo") {
+      // Draws the dot in a slow loop, for screen recordings and checks without holding keys.
+      let d = world.displays[world.nearest(location)].usable
+      laserInput = { [weak self] in
+        let t = CGFloat(self?.now ?? 0)
+        return (true, CGPoint(x: d.midX + d.width * 0.28 * sin(t * 0.7), y: d.minY + 130 + 90 * sin(t * 1.9)))
+      }
+    }
     if CommandLine.arguments.contains("--settings") { showSettings() }
     if CommandLine.arguments.contains("--collection") { showCollection() }
   }
@@ -483,12 +519,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var cache = [String:Frame](), states = [String:[Frame]]()
     func frame(named name: String) throws -> Frame {
       if let frame = cache[name] { return frame }
-      guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Art"),
-        let data = try? Data(contentsOf: url), let image = NSImage(data: data),
-        let mask = NSBitmapImageRep(data: data), mask.pixelsWide == 192, mask.pixelsHigh == 208 else {
+      guard let frame = Artwork.load(name) else {
         throw NSError(domain: "meme", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid illustration " + name])
       }
-      let frame = (image, mask)
       cache[name] = frame
       return frame
     }
@@ -521,6 +554,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard !world.displays.isEmpty else { return }
     if let pin = pinned, !NSScreen.screens.contains(where: { screenID($0) == pin }) { pinned = nil }
     homeModel.pinned = pinned != nil
+    dropPerch()
     let available = eligible()
     let nearest = world.nearest(location)
     let d = world.displays[available.contains(nearest) ? nearest : available[0]]
@@ -558,6 +592,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     item("Come here", #selector(come), false, "hand.wave")
     item(homeModel.active.signature, #selector(performTrick), false, "sparkles")
     item("Toss a ball", #selector(toss), false, "tennisball")
+    if prefs.perches {
+      item(perch == nil ? "Sit on my window" : "Hop down", #selector(toggleWindowSeat), false, "macwindow")
+      if perch == nil && availableLedge() == nil { menu.items.last?.action = nil }
+    }
     item(homeModel.active.vehicle ? "Refuel":"Give a treat", #selector(treat), false, "fish")
     item(napping ? "Wake " + homeModel.active.name : "Take a nap", #selector(toggleNap), false, napping ? "sun.max" : "moon")
     menu.addItem(.separator())
@@ -601,6 +639,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard !focus.active else { return }
     focus.start()
     napping = false
+    hopDown()
     route = []
     clearBall()
     act("review", 2)
@@ -814,6 +853,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
           if let other = eligible().first(where: { !coveredDisplays.contains($0) }) {
             // Quietly step over to a display that isn't in use.
             let d = world.displays[other]
+            dropPerch()
             location = d.resting(d.usable.midX + CGFloat.random(in: -120...120))
             lastTrail = location
             route = []
@@ -831,6 +871,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let was = shy
     shy = next
     if next != nil {
+      dropPerch()
+      if laserOn { stopLaser(now) }
       for panel in [pet, toy, bubble, reminder, treatPanel] + trailPanels { panel.orderOut(nil) }
       stopDancing()
       voice.stopSpeaking(at: .immediate)
@@ -888,6 +930,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if pinned == nil {
       let i = world.nearest(location)
       pinned = screenID(NSScreen.screens[i])
+      dropPerch()
       route = []
       clearBall()
       location = world.displays[i].resting(location.x)
@@ -933,6 +976,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   func say(_ line: String) {
     bubbleView.line = line
+    portrait.heard(line)
     bubbleUntil = now + max(3.2, Double(line.count) * 0.095)
     bubble.setContentSize(Bubble.size(for: line))
     if spoken && !quiet {
@@ -948,7 +992,194 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lastRemark = s
     return s
   }
-  func plan(_ target: CGPoint) { route = world.route(from: location, to: target) ?? [] }
+  func plan(_ target: CGPoint) {
+    hopDown()
+    headingForLedge = false
+    route = world.route(from: location, to: target) ?? []
+  }
+
+  // MARK: 2.2 Sitting on windows
+
+  /// Leaves the window she's on with a small jump, if she's on one.
+  func hopDown() {
+    guard perch != nil else { return }
+    perch = nil
+    let d = world.displays[world.nearest(location)]
+    fly(.leap(from: location, to: CGPoint(x: location.x, y: d.floor), at: now))
+  }
+  /// Off the window at once, for when she's about to hide or the displays change.
+  func dropPerch() {
+    headingForLedge = false
+    guard perch != nil || air != nil else { return }
+    perch = nil
+    air = nil
+    petView.tilt = 0
+    location = world.displays[world.nearest(location)].resting(location.x)
+  }
+  func fly(_ path: Airborne) {
+    act(path.falling ? "failed" : "jumping", path.duration)
+    air = path
+  }
+  func availableLedge() -> Ledge? {
+    guard let ledge = spotter.ledge(in: world, pet: pet.frame.size), eligible().contains(ledge.display),
+      !coveredDisplays.contains(ledge.display)
+    else { return nil }
+    return ledge
+  }
+  /// Jumps onto the front window, walking under it first when it's far away.
+  @discardableResult func climb(_ ledge: Ledge, near x: CGFloat? = nil) -> Bool {
+    let spot = ledge.point(near: x ?? CGFloat.random(in: ledge.walk))
+    if world.nearest(location) == ledge.display && abs(spot.x - location.x) < 260 {
+      headingForLedge = false
+      route = []
+      fly(.leap(from: location, to: spot, at: now, landing: .perch(ledge)))
+      return true
+    }
+    plan(CGPoint(x: spot.x, y: world.displays[ledge.display].floor))
+    headingForLedge = !route.isEmpty
+    return headingForLedge
+  }
+  func sitOnWindow() {
+    napping = false
+    clearBall()
+    actionUntil = 0
+    guard air == nil, perch == nil, let ledge = availableLedge() else { return }
+    climb(ledge, near: location.x)
+  }
+  @objc func toggleWindowSeat() {
+    if perch != nil {
+      route = []
+      hopDown()
+    } else if availableLedge() == nil {
+      say("No room on top of that window.")
+    } else {
+      sitOnWindow()
+    }
+  }
+  func tumble() {
+    perch = nil
+    route = []
+    napping = false
+    let d = world.displays[world.nearest(location)]
+    let drift = CGFloat.random(in: -40...40)
+    fly(.fall(from: location, to: d.resting(location.x + drift), at: now))
+  }
+  func stepAir(_ time: Double) {
+    guard let path = air else { return }
+    location = path.point(time)
+    petView.tilt = path.tilt(time)
+    guard path.progress(time) >= 1 else { return }
+    air = nil
+    petView.tilt = 0
+    lastTrail = location
+    switch path.landing {
+    case .floor: nextMove = max(nextMove, time + 2)
+    case .perch(let ledge):
+      perch = ledge
+      lastFooting = 0
+      leavePerchAt = time + Double.random(in: 60...150)
+      nextMove = time + Double.random(in: 6...12)
+      journal.cheer(1)
+      if !quiet && Int.random(in: 0..<2) == 0 { say(deskVoice.perched) }
+    case .tumble:
+      act("waiting", 0.7)
+      nextMove = time + 5
+      if !quiet { say(deskVoice.tumble) }
+    case .pounce:
+      laserPounces += 1
+      journal.cheer(laserPounces <= 5 ? 1 : 0)
+    }
+  }
+  /// Is the window still under her? Rides small nudges, falls when it's gone.
+  func checkFooting(_ time: Double) {
+    guard let ledge = perch, air == nil, !dragging, state != "signature", time - lastFooting >= 0.12 else { return }
+    lastFooting = time
+    switch WindowSpotter.footing(ledge, at: location.x, windows: spotter.windows(), world: world, pet: pet.frame.size) {
+    case .gone: tumble()
+    case .steady(let current):
+      location.y = current.y
+      route = route.map { CGPoint(x: $0.x, y: current.y) }
+      if time > leavePerchAt && !napping && route.isEmpty { hopDown() }
+    }
+  }
+
+  // MARK: 2.2 Laser pointer
+
+  func checkLaser(_ time: Double) {
+    let input = laserInput()
+    guard prefs.laser, input.held, !dragging, !draggingBall, !focus.running, !showingEye, !showingCare, !showingSpot else {
+      laserHeld = nil
+      if laserOn { stopLaser(time) }
+      return
+    }
+    guard !laserOn else { return }
+    guard let held = laserHeld else {
+      laserHeld = (time, input.at)
+      return
+    }
+    // A shortcut such as ⌥⌘V is over before the pointer has moved this far.
+    guard time - held.since > 0.15, distance(input.at, held.at) > 8 else { return }
+    laserOn = true
+    laserPounces = 0
+    nextLaserPlan = 0
+    napping = false
+    clearBall()
+    stopDancing()
+    actionUntil = 0
+    moveLaser()
+    laserPanel.orderFrontRegardless()
+    // The dot follows the pointer faster than her own animation runs.
+    let t = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in self?.moveLaser() }
+    RunLoop.main.add(t, forMode: .common)
+    laserTimer = t
+  }
+  func moveLaser() {
+    let p = laserInput().at, half = LaserView.size / 2
+    laserPanel.setFrameOrigin(CGPoint(x: p.x - half, y: p.y - half))
+  }
+  func stopLaser(_ time: Double) {
+    laserOn = false
+    laserTimer?.invalidate()
+    laserTimer = nil
+    laserPanel.orderOut(nil)
+    route = []
+    nextMove = time + 5
+    if shy == nil && air == nil {
+      act("review", 1.6)
+      if !quiet { say(deskVoice.laserLost) }
+    }
+  }
+  /// Runs under the dot, and leaps at it when it's close.
+  func chaseLaser(_ time: Double) {
+    guard laserOn, air == nil, !dragging else { return }
+    let dot = laserInput().at, i = world.nearest(dot)
+    guard eligible().contains(i) else { return }
+    let reach = 240 * scale, body = CGPoint(x: location.x, y: location.y + 45 * scale)
+    if world.nearest(location) == i, abs(dot.x - body.x) < 80 * scale, time >= nextPounce {
+      let d = world.displays[i]
+      let rise = min(reach, max(18, dot.y - body.y))
+      nextPounce = time + 0.75
+      route = []
+      perch = nil
+      fly(.leap(from: location, to: CGPoint(x: d.resting(dot.x).x, y: d.floor), at: time, apex: rise, landing: .pounce))
+      return
+    }
+    if time >= nextLaserPlan {
+      nextLaserPlan = time + 0.15
+      plan(world.displays[i].resting(dot.x))
+    }
+  }
+
+  // MARK: 2.2 The Mac's health
+
+  func checkHealth(_ time: Double) {
+    guard prefs.feelsMac, time >= nextHealthCheck, !quiet, !napping, !focus.running, !laserOn, air == nil, ball == nil else { return }
+    nextHealthCheck = time + 30
+    guard let feeling = feelings.feel(heat: health.heat(), battery: health.battery(), at: time) else { return }
+    route = []
+    act("waiting", 2.4)
+    say(feeling == .hot ? deskVoice.hot : deskVoice.tired)
+  }
   @objc func come() {
     napping = false
     clearBall()
@@ -1009,6 +1240,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } else {
       napping = false
       route = []
+      perch = nil
+      air = nil
+      petView.tilt = 0
+      headingForLedge = false
       location = CGPoint(
         x: min(max(q.x, d.bounds.minX + 18), d.bounds.maxX - 18),
         y: min(max(q.y, d.floor), d.bounds.maxY - 100))
@@ -1025,8 +1260,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } else if dragging {
       if moved {
         let d = world.displays[world.nearest(location)]
-        plan(d.resting(location.x))
-        actionUntil = 0
+        // Let go just above a window and she settles on it.
+        if prefs.perches, !focus.running, let ledge = availableLedge(), ledge.walk.contains(location.x),
+          (-70.0...110).contains(location.y - ledge.y)
+        {
+          climb(ledge, near: location.x)
+        } else {
+          plan(d.resting(location.x))
+          actionUntil = 0
+        }
         if focus.active && !showingEye && !showingCare { offerSpot() }
       } else {
         journal.cheer(1)
@@ -1040,7 +1282,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let recent = chatLog.lines.suffix(4).map { ($0.fromMeme ? "You: " : "User: ") + $0.text }
     chatLog.add(fromMeme: false, input)
     journal.record(.chats, joy: 1)
-    if parseReminder(input) == nil, !asksForReminders(input), smartChat, let brain {
+    if parseReminder(input) == nil, !asksForReminders(input), BrainRules.scheduleQuestion(input) == nil, smartChat, let brain {
       // The model writes the reply; the scripted one stands in if it fails or is too slow.
       let context = BrainContext(kind: homeModel.active, facts: brainFacts(), recent: recent)
       thinking += 1
@@ -1071,6 +1313,23 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let words = Set(BrainRules.words(input))
     return !words.isDisjoint(with: ["reminder", "reminders"])
       && !words.isDisjoint(with: ["what", "which", "list", "any", "show", "have"])
+  }
+  /// 2.1.2: "What's coming up?" and "When do I usually start?", from saved facts only.
+  func scheduleAnswer(_ question: BrainRules.ScheduleQuestion, _ date: Date = Date()) -> String {
+    if question == .comingUp {
+      var list: [String] = []
+      if focus.active { list.append(focus.running ? "focus ends in \(focus.clock)" : "focus is paused at \(focus.clock)") }
+      if routine.enabled { list.append("eye break in \(max(1, Int(ceil(Double(routine.seconds) / 60)))) min") }
+      list += reminders.upcoming().prefix(3).map { "\($0.title) \(reminders.when($0))" }
+      return list.isEmpty ? "Nothing coming up. The day’s all yours." : "Coming up: " + list.joined(separator: ", ") + "."
+    }
+    guard prefs.learnRhythm else { return "I’m not learning your hours. You can turn that on in Settings." }
+    guard let start = rhythm.usualStart(date), let stop = rhythm.usualStop(date) else {
+      let days = rhythm.learnedDays(date)
+      return "Still learning your hours: \(days) of \(Rhythm.minimumDays) days so far."
+    }
+    return question == .usualStart
+      ? "You usually start around \(Rhythm.hourText(start))." : "You usually wrap up around \(Rhythm.hourText(stop))."
   }
   /// Today's journal and saved memories, the only things the model is told about you.
   func brainFacts(_ date: Date = Date()) -> String {
@@ -1204,6 +1463,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func has(_ terms: String...) -> Bool { terms.contains { words.contains($0) } }
     if let note = parseReminder(input) {
       saveReminder(note)
+    } else if let question = BrainRules.scheduleQuestion(input) {
+      act("review", 2)
+      say(scheduleAnswer(question))
     } else if asksForReminders(input) {
       let list = reminders.upcoming().prefix(4).map { "\($0.title) (\(reminders.caption($0)))" }
       act("review", 2)
@@ -1260,8 +1522,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var maneuverOrigin = CGPoint.zero
   let maneuverDuration = 2.8
   @objc func performTrick() {
-    guard !focus.running, !showingEye, !showingCare, !dragging, !world.displays.isEmpty else {return}
-    clearBall(); napping = false; route = []
+    guard !focus.running, !showingEye, !showingCare, !dragging, air == nil, !laserOn, !world.displays.isEmpty else {return}
+    clearBall(); napping = false; route = []; headingForLedge = false
     maneuverOrigin = location
     act("signature",maneuverDuration)
     nextMove = actionUntil + 2
@@ -1303,6 +1565,18 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
   func roam() {
+    if perch != nil {
+      // Stroll along the edge, or stay and watch.
+      if let ledge = perch, Int.random(in: 0..<3) > 0 {
+        route = [CGPoint(x: CGFloat.random(in: ledge.walk), y: location.y)]
+      }
+      nextMove = now + Double.random(in: 6...14)
+      return
+    }
+    if prefs.perches, Int.random(in: 0..<5) < 2, let ledge = availableLedge(), climb(ledge) {
+      nextMove = now + 8
+      return
+    }
     if !quiet && Int.random(in:0..<4) == 0 {
       performTrick()
       return
@@ -1381,6 +1655,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       focus.tick()
       journal.rollover()
       checkManners()
+      if shy == nil && !dragging && !showingEye && !showingCare { checkHealth(time) }
       if !routineSleeping && shy == nil { noticeDay(idle: EyeBreaks.idleSeconds()) }
       let title = focus.active ? " " + focus.clock : ""
       if status.button?.title != title { status.button?.title = title }
@@ -1403,17 +1678,29 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if showingReminder && time >= actionUntil {
       pose(routine.phase == .asking || showingCare ? "waiting" : "idle")
     }
+    checkLaser(time)
+    chaseLaser(time)
+    if dragging { air = nil } else { stepAir(time) }
+    checkFooting(time)
     if state == "signature" && !dragging && !showingReminder && !napping && !focus.running {
       location = maneuverPoint((time-stateSince)/maneuverDuration)
     }
     if ball != nil && !showingReminder { chase(dt) }
-    if !showingReminder && !dragging && !napping && time >= actionUntil {
-      if route.isEmpty && ball == nil && time >= nextMove && !focus.running { roam() }
-      if let target = route.first {
+    if !showingReminder && !dragging && !napping && air == nil && time >= actionUntil {
+      if route.isEmpty && headingForLedge {
+        // Under the window now. It may have moved on the way over.
+        headingForLedge = false
+        if let ledge = availableLedge(), abs(ledge.point(near: location.x).x - location.x) < 260 {
+          climb(ledge, near: location.x)
+        }
+      }
+      if air == nil && !laserOn && route.isEmpty && ball == nil && time >= nextMove && !focus.running { roam() }
+      if air == nil, let target = route.first {
         let dx = target.x - location.x
         let dy = target.y - location.y
         let length = hypot(dx, dy)
-        let step = (ball != nil ? 250.0 : cruiseSpeed) * dt
+        // On a window she strolls, after the laser she sprints.
+        let step = (laserOn ? 460 : headingForLedge ? 360 : perch != nil ? min(90, cruiseSpeed) : ball != nil ? 250.0 : cruiseSpeed) * dt
         if length <= step {
           location = target
           route.removeFirst()
@@ -1423,19 +1710,19 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
           location.y += dy / length * step
         }
         pose(!homeModel.active.vehicle && abs(dy) > abs(dx) * 1.4 ? "jumping" : (dx < 0 ? "running-left" : "running-right"))
-      } else if time >= actionUntil {
+      } else if air == nil && time >= actionUntil {
         pose("idle")
       }
     }
-    if !showingReminder && time >= nextRemark && !quiet && !napping && !dragging && ball == nil
+    if !showingReminder && air == nil && !laserOn && time >= nextRemark && !quiet && !napping && !dragging && ball == nil
       && !focus.running
     {
       say(pick(persona.remarks + Array(persona.cheer.prefix(1))))
-      if route.isEmpty && time >= actionUntil { performTrick() }
+      if route.isEmpty && perch == nil && time >= actionUntil { performTrick() }
       nextRemark = time + Double.random(in: prefs.remarkGap)
     }
     let canDance = musicPlaying && prefs.dancesToMusic && !focus.running && !napping && !dragging
-      && !showingReminder && ball == nil && state != "signature"
+      && !showingReminder && ball == nil && air == nil && !laserOn && state != "signature"
     if danceUntil > 0 && (!canDance || time >= danceUntil) {
       stopDancing()
       if canDance { pose("idle") }
@@ -1573,7 +1860,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
       ("nudge me in 20 minutes to check the oven", "addReminder"),
       ("every day at 9am remind me to plan my day", "addReminder"),
       ("I need to concentrate, start a pomodoro", "startFocus"), ("stop the pomodoro", "stopFocus"),
-      ("what reminders do I have?", "scripted"), ("thanks buddy", "none"),
+      ("what reminders do I have?", "scripted"), ("what's coming up?", "scripted"),
+      ("what time do I usually start?", "scripted"), ("thanks buddy", "none"),
       ("I'm stressed about my deadline", "none"), ("want to play fetch?", "playBall"),
       ("have a treat", "giveTreat"), ("remember this spot for focus", "rememberSpot"),
       ("what's your name?", "none"), ("how many eye breaks did I take?", "none"),
@@ -1636,6 +1924,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     NSApp.terminate(nil)
   }
   func smoke() {
+    // Real windows, keys and battery would make this run differently every time.
+    spotter.windows = { [] }
+    laserInput = { (false, .zero) }
+    health = MacHealth(heat: { .nominal }, battery: { nil })
+    Artwork.folder = FileManager.default.temporaryDirectory.appendingPathComponent("meme-no-art")
     // Real cameras and full-screen apps on this Mac must not affect the checks.
     presence = Presence(cameraInUse: { false }, fullScreenFrames: { [] })
     precondition(homeWindow?.isVisible == true && portrait.frame != nil)
@@ -1882,6 +2175,156 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     say(longLine)
     precondition(bubble.frame.size == longSize)
     report.append("Speech bubble wraps long lines: \(Int(longSize.width))×\(Int(longSize.height)) pt.")
+    // 2.1.2: one column for every page, and a scene that fits a short window.
+    precondition(PageColumn.content(580) == 532 && PageColumn.content(1200) == PageColumn.width)
+    precondition(PageColumn.sceneHeight(490) < 320 && PageColumn.sceneHeight(490) >= 240 && PageColumn.sceneHeight(1000) == 360)
+    precondition(!PageColumn.twoPanels(PageColumn.content(580)) && PageColumn.twoPanels(PageColumn.width))
+    // 2.1.2: the window shows what she last said on the desktop, until it's old news.
+    portrait.heard("Fresh words.", at: Date(timeIntervalSince1970: 1000))
+    portrait.heard("…", at: Date(timeIntervalSince1970: 1001))
+    precondition(portrait.words == "Fresh words.")
+    portrait.forgetOldWords(Date(timeIntervalSince1970: 1000 + PetPortrait.wordsLast - 1))
+    precondition(portrait.words == "Fresh words.")
+    portrait.forgetOldWords(Date(timeIntervalSince1970: 1000 + PetPortrait.wordsLast))
+    precondition(portrait.words == nil)
+    say("Mine.")
+    precondition(portrait.words == "Mine.")
+    // 2.1.2: schedule questions are answered from saved facts, and nothing else is mistaken for one.
+    for (line, want) in [
+      ("what's coming up?", BrainRules.ScheduleQuestion.comingUp), ("What’s next?", .comingUp), ("when is my next break", .comingUp),
+      ("what time do I usually start?", .usualStart), ("when do I usually finish", .usualStop),
+    ] { precondition(BrainRules.scheduleQuestion(line) == want, line) }
+    for line in ["what should I do next?", "let's start a focus session", "when did we start", "come here", "tell me a joke", "I usually like tea"] {
+      precondition(BrainRules.scheduleQuestion(line) == nil, line)
+    }
+    let watering = reminders.add(CareReminder(title: "Water plants", symbol: "leaf.fill", minutes: 5))
+    reply("what's coming up?")
+    precondition(thinking == 0 && bubbleView.line.hasPrefix("Coming up: ") && bubbleView.line.contains("Water plants in 5 min"), bubbleView.line)
+    reminders.remove(watering.id)
+    precondition(!scheduleAnswer(.comingUp).contains("Water plants"))
+    let savedLearning = prefs.learnRhythm
+    prefs.learnRhythm = false
+    precondition(scheduleAnswer(.usualStart).contains("not learning"))
+    prefs.learnRhythm = savedLearning
+    report.append("Page column, fresh speech and schedule answers passed.")
+    // 2.2: window ledges, from made-up windows on a made-up display.
+    let desk = World(displays: [Display(bounds: CGRect(x: 0, y: 0, width: 1400, height: 900), usable: CGRect(x: 0, y: 60, width: 1400, height: 815))])
+    let body = CGSize(width: 116, height: 126)
+    func window(_ id: Int, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> SpottedWindow {
+      SpottedWindow(id: id, pid: 7, frame: CGRect(x: x, y: y, width: w, height: h))
+    }
+    let seat = window(1, 300, 200, 600, 400)
+    let ledge = WindowSpotter.ledge(on: seat, in: desk, pet: body)!
+    precondition(ledge.y == 596 && ledge.walk.contains(400) && !ledge.walk.contains(305))
+    precondition(WindowSpotter.ledge(on: window(1, 0, 60, 1400, 815), in: desk, pet: body) == nil, "no room above a full-height window")
+    precondition(WindowSpotter.ledge(on: window(1, 300, 200, 200, 400), in: desk, pet: body) == nil, "too narrow")
+    precondition(WindowSpotter.ledge(on: window(1, 3000, 200, 600, 400), in: desk, pet: body) == nil, "off every display")
+    func footing(_ windows: [SpottedWindow]) -> WindowSpotter.Footing {
+      WindowSpotter.footing(ledge, at: 500, windows: windows, world: desk, pet: body)
+    }
+    precondition(footing([seat]) == .steady(ledge) && footing([]) == .gone)
+    precondition(footing([window(1, 310, 190, 600, 400)]) != .gone, "a nudge is fine")
+    precondition(footing([window(1, 450, 200, 600, 400)]) == .gone && footing([window(1, 300, 100, 600, 400)]) == .gone, "moved")
+    precondition(footing([window(1, 300, 200, 900, 400)]) != .gone, "resized from the side")
+    precondition(footing([window(2, 400, 300, 600, 400), seat]) == .gone, "covered by another window")
+    precondition(footing([seat, window(2, 400, 300, 600, 400)]) != .gone, "a window behind doesn't matter")
+    func offered(_ windows: [SpottedWindow]) -> Ledge? { WindowSpotter(windows: { windows }, front: { 7 }).ledge(in: desk, pet: body) }
+    let over = SpottedWindow(id: 3, pid: 8, frame: CGRect(x: 700, y: 400, width: 500, height: 300))
+    precondition(offered([seat, over]) == ledge && offered([over, seat]) == nil && offered([over]) == nil)
+    // 2.2: the same on the live desktop: jump up, ride a nudge, tumble, and never stop in mid-air.
+    let savedSpotter = spotter, home = world.displays[world.nearest(location)]
+    var fake = [SpottedWindow(id: 9, pid: 9, frame: CGRect(x: home.usable.midX - 300, y: home.usable.minY + 100, width: 600, height: 300))]
+    spotter = WindowSpotter(windows: { fake }, front: { 9 })
+    func settle(_ seconds: Double) {
+      let end = Date().addingTimeInterval(seconds)
+      while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
+    dropPerch()
+    location = home.resting(home.usable.midX)
+    sitOnWindow()
+    precondition(air != nil)
+    settle(1.4)
+    precondition(perch != nil && air == nil && abs(location.y - (fake[0].frame.maxY - 4)) < 1)
+    fake[0] = SpottedWindow(id: 9, pid: 9, frame: fake[0].frame.offsetBy(dx: 6, dy: 12))
+    settle(0.4)
+    precondition(perch != nil && abs(location.y - (fake[0].frame.maxY - 4)) < 1)
+    fake = []
+    settle(1.4)
+    precondition(perch == nil && air == nil && abs(location.y - home.floor) < 1 && petView.tilt == 0)
+    fake = [SpottedWindow(id: 9, pid: 9, frame: CGRect(x: home.usable.midX - 300, y: home.usable.minY + 100, width: 600, height: 300))]
+    actionUntil = 0
+    sitOnWindow()
+    settle(1.4)
+    precondition(perch != nil)
+    setShy(.fullScreen)
+    precondition(perch == nil && air == nil && abs(location.y - home.floor) < 1)
+    setShy(nil)
+    report.append("Window perching: ledges, nudges, tumbles and hiding passed.")
+    // 2.2: the laser needs ⌥⌘ held while the pointer moves, and lets go cleanly.
+    var keysDown = true, dot = CGPoint(x: home.usable.midX + 200, y: home.floor + 60)
+    laserInput = { (keysDown, dot) }
+    actionUntil = 0
+    settle(0.4)
+    precondition(!laserOn, "holding the keys still does nothing")
+    dot.x += 30
+    settle(0.2)
+    precondition(laserOn && laserPanel.isVisible && laserTimer != nil)
+    let farAway = abs(location.x - dot.x)
+    settle(1.6)
+    precondition(abs(location.x - dot.x) < max(90, farAway) && laserPounces > 0)
+    keysDown = false
+    settle(0.9)
+    precondition(!laserOn && !laserPanel.isVisible && laserTimer == nil && abs(location.y - home.floor) < 1)
+    prefs.laser = false
+    keysDown = true
+    settle(0.3)
+    dot.x -= 60
+    settle(0.2)
+    precondition(!laserOn)
+    prefs.laser = true
+    laserInput = { (false, .zero) }
+    spotter = savedSpotter
+    spotter.windows = { [] }
+    report.append("Laser pointer: start, chase, pounce, release and the switch passed.")
+    // 2.2: heat and battery are mentioned once, not all day.
+    var mac = MacFeelings()
+    typealias Power = MacHealth.Battery
+    precondition(mac.feel(heat: .nominal, battery: Power(percent: 21, charging: false), at: 0) == nil)
+    precondition(mac.feel(heat: .nominal, battery: Power(percent: 20, charging: false), at: 1) == .tired)
+    precondition(mac.feel(heat: .nominal, battery: Power(percent: 12, charging: false), at: 2) == nil)
+    precondition(mac.feel(heat: .nominal, battery: Power(percent: 13, charging: true), at: 3) == nil)
+    precondition(mac.feel(heat: .nominal, battery: Power(percent: 13, charging: false), at: 4) == .tired)
+    precondition(mac.feel(heat: .serious, battery: nil, at: 5) == .hot && mac.feel(heat: .critical, battery: nil, at: 600) == nil)
+    precondition(mac.feel(heat: .serious, battery: nil, at: 3700) == .hot && mac.feel(heat: .fair, battery: nil, at: 9000) == nil)
+    for kind in CompanionKind.allCases { precondition(kind.deskVoice.all.allSatisfy { !$0.isEmpty && $0.count <= 60 }, kind.name) }
+    // 2.2: the recap covers last calendar week only, and compares it with the one before.
+    var monday = Calendar(identifier: .gregorian)
+    monday.firstWeekday = 2
+    let wednesday = monday.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 12))!
+    let past: [String: [String: Int]] = [
+      "2026-12-1": ["focusMinutes": 40], "2026-12-7": ["focusMinutes": 25, "breaks": 2], "2026-12-9": ["focusMinutes": 50, "treats": 3],
+      "2026-12-14": ["focusMinutes": 500],
+    ]
+    let dreamt = [Dream(day: "2026-12-7", text: "small", companion: "meme"), Dream(day: "2026-12-9", text: "big", companion: "meme")]
+    let recap = WeekRecap.last(history: past, dreams: dreamt, now: wednesday, calendar: monday)!
+    precondition(recap.key == "2026-12-7" && recap.focus == [25, 0, 50, 0, 0, 0, 0] && recap.count(.treats) == 3 && recap.dream == "big")
+    precondition(recap.comparison == "35 more focus minutes than the week before.")
+    precondition(WeekRecap.last(history: ["2026-12-9": ["treats": 1]], dreams: [], now: wednesday, calendar: monday) == nil)
+    journal.closeRecap("2026-12-7")
+    precondition(Journal(defaults: store).recapSeen == "2026-12-7")
+    // 2.2: your own artwork wins when it fits, and is ignored when it doesn't.
+    let artFolder = Artwork.folder, scratch = FileManager.default.temporaryDirectory.appendingPathComponent("meme-art-\(UUID())")
+    try! FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    let builtIn = Artwork.load("crew-fox-0")!.0.tiffRepresentation
+    Artwork.folder = scratch
+    let sample = Bundle.main.url(forResource: "crew-corgi-0", withExtension: "png", subdirectory: "Art")!
+    try! FileManager.default.copyItem(at: sample, to: scratch.appendingPathComponent("crew-fox-0.png"))
+    precondition(Artwork.load("crew-fox-0")!.0.tiffRepresentation != builtIn)
+    try! Data("not a picture".utf8).write(to: scratch.appendingPathComponent("crew-fox-0.png"))
+    precondition(Artwork.load("crew-fox-0")!.0.tiffRepresentation == builtIn)
+    try! FileManager.default.removeItem(at: scratch)
+    Artwork.folder = artFolder
+    report.append("Mac health, the weekly recap and your own artwork passed.")
     // 2.1.1: the update check, against a fake GitHub. Nothing here touches the network.
     precondition(UpdateChecker.isNewer("2.2", than: "2.1.1") && UpdateChecker.isNewer("2.10", than: "2.9"))
     precondition(!UpdateChecker.isNewer("2.1.0", than: "2.1") && !UpdateChecker.isNewer("1.6.2", than: "2.1.1"))

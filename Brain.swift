@@ -85,6 +85,20 @@ enum BrainRules {
     "the", "and", "for", "you", "your", "with", "about", "every", "day", "daily", "minutes", "minute",
     "hour", "hours", "remind", "reminder", "me", "to", "my", "at", "in", "a", "an", "of", "on",
   ]
+  /// 2.1.2: questions about your schedule, answered from what's saved, never by the model.
+  enum ScheduleQuestion { case comingUp, usualStart, usualStop }
+  static func scheduleQuestion(_ text: String) -> ScheduleQuestion? {
+    let t = text.lowercased().replacingOccurrences(of: "’", with: "'")
+    func has(_ pattern: String) -> Bool { t.range(of: pattern, options: .regularExpression) != nil }
+    if has("\\b(when|what time)\\b") && has("\\b(usually|normally|typically)\\b") {
+      if has("\\b(stop|finish|end|wrap|leave|done|quit)\\b") { return .usualStop }
+      if has("\\b(start|begin|arrive|get going)\\b") { return .usualStart }
+    }
+    if has("\\bcoming up\\b") || has("\\bwhat('s| is) (up )?next\\b") || has("\\b(my|the) (schedule|agenda)\\b")
+      || has("\\b(when|what)\\b.*\\bnext (eye |screen )?(break|reminder)\\b")
+    { return .comingUp }
+    return nil
+  }
   static func words(_ text: String) -> [String] {
     text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
   }

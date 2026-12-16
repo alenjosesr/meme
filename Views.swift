@@ -26,6 +26,8 @@ final class Overlay: NSPanel {
 final class ToyView: NSView {
   var picture: NSImage? { didSet { if oldValue !== picture { needsDisplay = true } } }
   var ball = false
+  /// 2.2: radians, while she's tumbling off a window.
+  var tilt: CGFloat = 0 { didSet { if oldValue != tilt { needsDisplay = true } } }
   var pressed: ((CGPoint) -> Void)?
   var dragged: ((CGPoint) -> Void)?
   var released: ((CGPoint) -> Void)?
@@ -57,6 +59,15 @@ final class ToyView: NSView {
           in: path, angle: -65)
       NSColor.white.withAlphaComponent(0.85).setFill()
       NSBezierPath(ovalIn: NSRect(x: 6, y: 16, width: 6, height: 4)).fill()
+    } else if tilt != 0 {
+      // Shrink a little mid-spin so ears and tail stay inside the panel.
+      let scale = 1 - 0.2 * abs(sin(tilt)), t = NSAffineTransform()
+      t.translateX(by: bounds.midX, yBy: bounds.midY)
+      t.rotate(byRadians: tilt)
+      t.scaleX(by: scale, yBy: scale)
+      t.translateX(by: -bounds.midX, yBy: -bounds.midY)
+      t.concat()
+      picture?.draw(in: bounds)
     } else {
       picture?.draw(in: bounds)
     }

@@ -28,6 +28,10 @@ final class Prefs: ObservableObject {
   @Published var learnRhythm: Bool { didSet { save(learnRhythm, "learnRhythm") } }
   /// 2.0: chat and dreams written by Apple Intelligence, when available.
   @Published var smartChat: Bool { didSet { save(smartChat, "smartChat") } }
+  /// 2.2: sit on the front window, chase the ⌥⌘ laser, and react to the Mac's heat and battery.
+  @Published var perches: Bool { didSet { save(perches, "perches") } }
+  @Published var laser: Bool { didSet { save(laser, "laser") } }
+  @Published var feelsMac: Bool { didSet { save(feelsMac, "feelsMac") } }
   /// 2.1.1: once a day, ask GitHub whether a newer meme is out.
   @Published var checkUpdates: Bool { didSet { save(checkUpdates, "checkUpdates") } }
   /// 1.9: where the companion settles during focus, once you've taught it.
@@ -48,7 +52,11 @@ final class Prefs: ObservableObject {
       "openHomeAtLaunch": true, "holdDuringFocus": true, "keepOnDesktop": true,
       "mannerly": true, "trails": true, "dancesToMusic": true, "guardTreat": true,
       "learnRhythm": true, "smartChat": true, "checkUpdates": true,
+      "perches": true, "laser": true, "feelsMac": true,
     ])
+    perches = defaults.bool(forKey: "perches")
+    laser = defaults.bool(forKey: "laser")
+    feelsMac = defaults.bool(forKey: "feelsMac")
     checkUpdates = defaults.bool(forKey: "checkUpdates")
     learnRhythm = defaults.bool(forKey: "learnRhythm")
     smartChat = defaults.bool(forKey: "smartChat")
@@ -227,6 +235,15 @@ final class Reminders: ObservableObject {
       .sorted { $0.1 < $1.1 }
       .map(\.0)
   }
+  /// "in 44 min", "at 5:00 PM" or "tomorrow at 9:00 AM", for a spoken answer.
+  func when(_ r: CareReminder) -> String {
+    if due.contains(r.id) { return "now" }
+    if let date = r.fireDate {
+      let time = date.formatted(date: .omitted, time: .shortened)
+      return (Calendar.current.isDateInToday(date) ? "at " : "tomorrow at ") + time
+    }
+    return "in " + durationText(max(1, Int(ceil((remaining[r.id] ?? 0) / 60))))
+  }
   func caption(_ r: CareReminder) -> String {
     if !r.enabled { return "Off" }
     if due.contains(r.id) { return "Waiting to tell you" }
@@ -306,12 +323,19 @@ final class Journal: ObservableObject {
   @Published private(set) var happiness: Double
   /// 1.9: finished days, keyed like `Journal.key`, kept for 30 days.
   @Published private(set) var history: [String: [String: Int]] = [:]
+  /// 2.2: the last week whose recap you've closed (`WeekRecap.key`).
+  @Published private(set) var recapSeen: String?
+  func closeRecap(_ key: String) {
+    recapSeen = key
+    defaults.set(key, forKey: "journal.recapSeen")
+  }
   private(set) var day: String
   private var happinessDate: Date
   private let defaults: UserDefaults
   init(defaults: UserDefaults) {
     self.defaults = defaults
     day = Self.key(Date())
+    recapSeen = defaults.string(forKey: "journal.recapSeen")
     let savedDay = defaults.string(forKey: "journal.day")
     history = defaults.dictionary(forKey: "journal.history") as? [String: [String: Int]] ?? [:]
     let saved = defaults.dictionary(forKey: "journal.today") as? [String: Int] ?? [:]

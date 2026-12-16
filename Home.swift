@@ -8,6 +8,18 @@ final class PetPortrait: ObservableObject {
   @Published var frame: NSImage?
   @Published var activity = "At home"
   @Published var sleeping = false
+  /// 2.1.2: the last thing said on the desktop. Goes away when it's no longer news.
+  @Published private(set) var words: String?
+  private var wordsDate = Date.distantPast
+  static let wordsLast: TimeInterval = 600
+  func heard(_ line: String, at date: Date = Date()) {
+    guard line != "…" else { return }
+    words = line
+    wordsDate = date
+  }
+  func forgetOldWords(_ date: Date = Date()) {
+    if words != nil && date.timeIntervalSince(wordsDate) >= Self.wordsLast { words = nil }
+  }
   func update(frame: NSImage?, activity: String, sleeping: Bool) {
     if self.frame !== frame { self.frame = frame }
     if self.activity != activity { self.activity = activity }
@@ -132,9 +144,7 @@ enum CompanionKind: String, CaseIterable, Identifiable {
   }
   var thumbnail: NSImage? { Self.thumbnails[self] }
   private static let thumbnails: [Self:NSImage] = Dictionary(uniqueKeysWithValues:allCases.compactMap { kind in
-    let file = kind.illustration("idle", 0)
-    guard let url=Bundle.main.url(forResource:file,withExtension:"png",subdirectory:"Art"), let image=NSImage(contentsOf:url) else {return nil}
-    return (kind,image)
+    Artwork.load(kind.illustration("idle", 0)).map { (kind, $0.0) }
   })
 }
 
@@ -142,19 +152,19 @@ private struct CollectionPage: View {
   @ObservedObject var model: HomeModel
   let choose: (CompanionKind)->Void
   var body: some View {
-    ScrollView {
+    PageScroll { _, _ in
       VStack(alignment:.leading,spacing:18) {
         ForEach(CompanionKind.Family.allCases,id:\.self) { family in
           Text(family.rawValue).font(.system(.title3, design: .rounded).weight(.bold))
             .padding(.horizontal, 12).padding(.vertical, 5).glass(in: Capsule())
-          LazyVGrid(columns:[GridItem(.adaptive(minimum:125,maximum:220),spacing:12)],spacing:12) {
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
             ForEach(CompanionKind.allCases.filter{$0.family == family}) { kind in
               let selected = model.active == kind
               Button { choose(kind) } label: {
                 VStack(alignment:.leading,spacing:3) {
-                  if let image=kind.thumbnail { Image(nsImage:image).resizable().scaledToFit().frame(maxWidth:.infinity).frame(height:80) }
-                  Text(kind.name).font(.headline)
-                  Text(kind.species).font(.caption).foregroundStyle(.secondary)
+                  if let image=kind.thumbnail { Image(nsImage:image).resizable().scaledToFit().frame(maxWidth:.infinity).frame(height:92) }
+                  Text(kind.name).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                  Text(kind.species).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                 }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
                   .glass(cornerRadius: 18, tint: selected ? Color.sage.opacity(0.35) : nil, interactive: true)
                   .overlay { if selected { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sage, lineWidth: 2) } }
@@ -163,7 +173,7 @@ private struct CollectionPage: View {
             }
           }
         }
-      }.padding(22)
+      }
     }
   }
 }
@@ -236,6 +246,46 @@ extension Color {
     })
 }
 
+/// 2.1.2: every page shares one centered column, so edges line up from page to page.
+enum PageColumn {
+  static let width: CGFloat = 932
+  static let margin: CGFloat = 24
+  /// How wide the content is on a page this wide.
+  static func content(_ page: CGFloat) -> CGFloat { max(0, min(width, page - margin * 2)) }
+  /// The Companion scene shrinks with a short window so the care bar and Today stay in view.
+  static func sceneHeight(_ page: CGFloat) -> CGFloat { min(360, max(240, (page * 0.62).rounded())) }
+  /// Two panels side by side when each gets at least 300 pt.
+  static func twoPanels(_ content: CGFloat) -> Bool { content >= 640 }
+}
+/// A scrolling page. The column is placed from the window's width, so a visible scroll bar never nudges it.
+private struct PageScroll<Content: View>: View {
+  /// The column's width and the page's height.
+  @ViewBuilder var content: (CGFloat, CGFloat) -> Content
+  var body: some View {
+    GeometryReader { page in
+      let width = PageColumn.content(page.size.width)
+      ScrollView {
+        content(width, page.size.height)
+          .frame(width: width)
+          .padding(.vertical, PageColumn.margin)
+          .padding(.leading, (page.size.width - width) / 2)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+  }
+}
+extension View {
+  /// Forms add 20 pt of their own and stop growing at 704 pt (Apple's limit), centered on the same line.
+  /// Until then this puts their edges on the column.
+  @ViewBuilder func formColumn() -> some View {
+    if #available(macOS 14.0, *) {
+      contentMargins(.horizontal, PageColumn.margin - 20, for: .scrollContent)
+    } else {
+      padding(.horizontal, PageColumn.margin - 20)
+    }
+  }
+}
+
 struct HomeView: View {
   @ObservedObject var model: HomeModel
   @ObservedObject var focus: FocusSession
@@ -260,7 +310,10 @@ struct HomeView: View {
             .tag(place)
         }
       }
-      .safeAreaInset(edge: .bottom) { MoodFooter(journal: journal).padding(12) }
+      // The Companion scene already shows the mood.
+      .safeAreaInset(edge: .bottom) {
+        if (model.place ?? .companion) != .companion { MoodFooter(journal: journal).padding(12) }
+      }
       .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
     } detail: {
       ZStack {
@@ -277,7 +330,7 @@ struct HomeView: View {
       CompanionPage(
         model: model, portrait: portrait, journal: journal, routine: routine,
         reminders: reminders, focus: focus, prefs: prefs, rhythm: rhythm, diary: diary,
-        chat: chat, updates: updates, landscape: landscape, actions: actions)
+        updates: updates, landscape: landscape, actions: actions)
     case .collection: CollectionPage(model:model,choose:actions.choose)
     case .chat: ChatPage(chat: chat, model: model, prefs: prefs, journal: journal, name: model.active.name, landscape: landscape, send: actions.send)
     case .focus:
@@ -321,7 +374,7 @@ private struct Hearts: View {
 private struct Card<Content: View>: View {
   @ViewBuilder var content: Content
   var body: some View {
-    content.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    content.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .glass(cornerRadius: 22)
   }
 }
@@ -353,24 +406,107 @@ private struct UpdateBanner: View {
   }
 }
 
+/// Last night's dream: one line until you read it.
 private struct DreamCard: View {
   let dream: Dream
   let name: String
   let done: () -> Void
+  @State private var reading = false
   var body: some View {
-    HStack(alignment: .top, spacing: 14) {
-      Image(systemName: "moon.stars.fill").font(.title2).foregroundStyle(Color.sage)
-      VStack(alignment: .leading, spacing: 6) {
+    HStack(alignment: reading ? .top : .center, spacing: 14) {
+      Image(systemName: "moon.stars.fill").font(.title2).foregroundStyle(Color.sage).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: reading ? 6 : 2) {
         Text("\(name)’s dream last night").font(.system(.headline, design: .rounded))
-        Text(dream.text).fixedSize(horizontal: false, vertical: true)
-        Button("Sweet dreams", action: done).buttonStyle(PillButtonStyle(prominent: true)).padding(.top, 4)
+        Text(dream.text).lineLimit(reading ? nil : 1).fixedSize(horizontal: false, vertical: true)
+          .foregroundStyle(reading ? .primary : .secondary)
+        if reading {
+          Button("Sweet dreams", action: done).buttonStyle(PillButtonStyle(prominent: true)).padding(.top, 4)
+        }
       }
       Spacer(minLength: 0)
+      if !reading {
+        Button("Read") { withAnimation(.easeOut(duration: 0.2)) { reading = true } }
+          .buttonStyle(PillButtonStyle()).glass(in: Capsule(), interactive: true).accessibilityLabel("Read the dream")
+      }
     }
-    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 18).padding(.vertical, reading ? 18 : 12).frame(maxWidth: .infinity, alignment: .leading)
     .glass(cornerRadius: 22, tint: Color.sage.opacity(0.35))
     .accessibilityElement(children: .contain)
   }
+}
+
+/// 2.2: last week in one card, until you close it.
+private struct WeekCard: View {
+  let week: WeekRecap
+  let kind: CompanionKind
+  let done: () -> Void
+  var numbers: [(Int, String)] {
+    let all: [(Journal.Moment, String, String)] = [
+      (.focusMinutes, "focus minute", "focus minutes"), (.breaks, "eye break", "eye breaks"),
+      (.cares, "reminder done", "reminders done"), (.catches, "catch", "catches"),
+      kind.vehicle ? (.treats, "refuel", "refuels") : (.treats, "treat", "treats"),
+    ]
+    return all.map { (week.count($0.0), week.count($0.0) == 1 ? $0.1 : $0.2) }.filter { $0.0 > 0 }
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack(alignment: .firstTextBaseline) {
+        PanelTitle("Your week together")
+        Spacer(minLength: 8)
+        Text(week.range).font(.callout).foregroundStyle(.secondary)
+      }
+      HStack(alignment: .bottom, spacing: 24) {
+        VStack(alignment: .leading, spacing: 5) {
+          ForEach(numbers, id: \.1) { value, label in
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text("\(value)").font(.system(size: 18, weight: .bold, design: .rounded)).monospacedDigit()
+              Text(label).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+          }
+        }
+        .fixedSize()
+        if week.count(.focusMinutes) > 0 { FocusBars(week: week).frame(maxWidth: 360) }
+        Spacer(minLength: 0)
+      }
+      if let comparison = week.comparison { Text(comparison) }
+      if let dream = week.dream {
+        Label {
+          Text("Best dream: \(dream)").fixedSize(horizontal: false, vertical: true)
+        } icon: {
+          Image(systemName: "moon.stars.fill").foregroundStyle(Color.sage).accessibilityHidden(true)
+        }
+        .foregroundStyle(.secondary)
+      }
+      Button("Close recap", action: done).buttonStyle(PillButtonStyle()).glass(in: Capsule(), interactive: true)
+    }
+    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+    .glass(cornerRadius: 22)
+    .accessibilityElement(children: .contain)
+  }
+}
+
+/// Focus minutes for each day of the week, the fullest day labelled.
+private struct FocusBars: View {
+  let week: WeekRecap
+  var body: some View {
+    let top = max(1, week.focus.max() ?? 1), best = week.focus.firstIndex(of: top)
+    HStack(alignment: .bottom, spacing: 8) {
+      ForEach(0..<7, id: \.self) { i in
+        VStack(spacing: 4) {
+          Text(i == best ? "\(top)" : " ").font(.caption2.weight(.semibold)).monospacedDigit()
+          RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(week.focus[i] > 0 ? Color.sage : Color.secondary.opacity(0.25))
+            .frame(width: 22, height: max(4, 64 * CGFloat(week.focus[i]) / CGFloat(top)))
+          Text(day(i).formatted(.dateTime.weekday(.narrow))).font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Focus minutes by day: " + (0..<7).map { "\(day($0).formatted(.dateTime.weekday(.wide))) \(week.focus[$0])" }.joined(separator: ", "))
+  }
+  func day(_ i: Int) -> Date { Calendar.current.date(byAdding: .day, value: i, to: week.start)! }
 }
 
 private struct LearnedRow: View {
@@ -380,7 +516,7 @@ private struct LearnedRow: View {
   let forget: (() -> Void)?
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
-      Image(systemName: symbol).foregroundStyle(Color.sage).frame(width: 22)
+      Image(systemName: symbol).foregroundStyle(Color.sage).frame(width: 22).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
         Text(title).font(.headline)
         Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -446,26 +582,56 @@ private struct WindowSeat: View {
   }
 }
 
-/// Name and what she's doing; opens Collection.
+/// Name and what she's doing. A menu to switch companions on the spot.
 private struct NameTag: View {
-  let name: String
-  @ObservedObject var portrait: PetPortrait
-  let choose: () -> Void
+  @ObservedObject var model: HomeModel
+  let portrait: PetPortrait
+  let choose: (CompanionKind) -> Void
   var body: some View {
-    Button(action: choose) {
+    Menu {
+      ForEach(CompanionKind.Family.allCases, id: \.self) { family in
+        Section(family.rawValue) {
+          ForEach(CompanionKind.allCases.filter { $0.family == family }) { kind in
+            Toggle(kind.name, isOn: Binding(get: { model.active == kind }, set: { _ in if model.active != kind { choose(kind) } }))
+          }
+        }
+      }
+      Divider()
+      Button("Show Collection") { model.place = .collection }
+    } label: {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 1) {
-          Text(name).font(.system(size: 20, weight: .bold, design: .rounded))
-          Text(portrait.activity).font(.caption).foregroundStyle(.secondary)
+          Text(model.active.name).font(.system(size: 20, weight: .bold, design: .rounded))
+          Activity(portrait: portrait)
         }
         Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
       }
       .padding(.horizontal, 15).padding(.vertical, 8).contentShape(Rectangle())
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("\(model.active.name). Choose a companion")
     }
-    .buttonStyle(.plain)
+    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
     .glass(cornerRadius: 20, interactive: true)
     .help("Choose a companion")
-    .accessibilityLabel("\(name), \(portrait.activity). Choose a companion")
+  }
+  /// On its own so a new animation frame redraws this line, not the open menu.
+  private struct Activity: View {
+    @ObservedObject var portrait: PetPortrait
+    var body: some View { Text(portrait.activity).font(.caption).foregroundStyle(.secondary) }
+  }
+}
+
+/// What she last said on the desktop, while it's still fresh.
+private struct LastWords: View {
+  let name: String
+  @ObservedObject var portrait: PetPortrait
+  let width: CGFloat
+  var body: some View {
+    if let words = portrait.words {
+      SpeechBubble(text: words).lineLimit(5).frame(maxWidth: width, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name) said: \(words)")
+    }
   }
 }
 
@@ -544,15 +710,10 @@ private struct CompanionPage: View {
   @ObservedObject var prefs: Prefs
   @ObservedObject var rhythm: Rhythm
   @ObservedObject var diary: DreamDiary
-  @ObservedObject var chat: ChatLog
   @ObservedObject var updates: UpdateChecker
   let landscape: NSImage
   let actions: HomeActions
   @State private var showDiary = false
-  /// The last thing the active companion said in chat.
-  var lastWords: String? {
-    chat.lines.last { $0.fromMeme && $0.kind == model.active }?.text
-  }
   var treatsLeftText: String { "\(journal.treatsLeft) \(model.active.vehicle ? "refuels" : "treats") left" }
   func moodCapsule(full: Bool) -> some View {
     HStack(spacing: 8) {
@@ -574,34 +735,26 @@ private struct CompanionPage: View {
     .accessibilityLabel("Feeling \(journal.mood.lowercased()), \(Int(journal.happiness.rounded())) percent happy, \(treatsLeftText) today")
   }
   var body: some View {
-    ScrollView {
+    PageScroll { width, height in
+      let sceneHeight = PageColumn.sceneHeight(height)
       VStack(alignment: .leading, spacing: 18) {
         if prefs.checkUpdates, let update = updates.available {
           UpdateBanner(update: update, open: actions.openUpdate) { withAnimation { updates.dismiss() } }
         }
-        if let dream = diary.unread {
-          DreamCard(dream: dream, name: CompanionKind(rawValue: dream.companion)?.name ?? model.active.name) {
-            withAnimation { diary.markRead() }
-          }
-        }
         WindowSeat(name: model.active.name, portrait: portrait, landscape: landscape)
-          .frame(height: 360)
+          .frame(height: sceneHeight)
           .overlay(alignment: .top) {
-            GeometryReader { g in
-              HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 10) {
-                  NameTag(name: model.active.name, portrait: portrait) { model.place = .collection }
-                  if let lastWords {
-                    SpeechBubble(text: lastWords).lineLimit(4).frame(maxWidth: 280, alignment: .leading)
-                      .accessibilityLabel("\(model.active.name) said: \(lastWords)")
-                  }
-                }
-                Spacer(minLength: 0)
-                // The full readout when there's room beside the bubble, hearts and mood otherwise.
-                moodCapsule(full: g.size.width >= 640)
+            HStack(alignment: .top, spacing: 12) {
+              VStack(alignment: .leading, spacing: 10) {
+                NameTag(model: model, portrait: portrait, choose: actions.choose)
+                // As wide as the space beside her, so the bubble never covers her face.
+                LastWords(name: model.active.name, portrait: portrait, width: max(140, min(280, width / 2 - sceneHeight * 0.28 - 22)))
               }
-              .padding(14)
+              Spacer(minLength: 0)
+              // The full readout when there's room beside the name, hearts and mood otherwise.
+              moodCapsule(full: width >= 640)
             }
+            .padding(14)
           }
           .overlay(alignment: .bottom) {
             CareBar(
@@ -612,6 +765,12 @@ private struct CompanionPage: View {
             .offset(y: 22)
           }
           .padding(.bottom, 24)
+
+        if let dream = diary.unread {
+          DreamCard(dream: dream, name: CompanionKind(rawValue: dream.companion)?.name ?? model.active.name) {
+            withAnimation { diary.markRead() }
+          }
+        }
 
         HStack(spacing: 0) {
           Stat(symbol: "eye.fill", value: journal.count(.breaks), label: "Eye breaks")
@@ -625,74 +784,90 @@ private struct CompanionPage: View {
         .padding(.vertical, 14)
         .glass(cornerRadius: 22)
 
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
-          Card {
-            VStack(alignment: .leading, spacing: 12) {
-              PanelTitle("Coming up")
-              if focus.active {
-                UpcomingRow(
-                  symbol: "timer", title: "Focus session",
-                  caption: focus.running ? "\(focus.clock) left" : "Paused at \(focus.clock)")
-              }
-              UpcomingRow(symbol: "eye.fill", title: "Eye break", caption: routine.status)
-              let upcoming = reminders.upcoming()
-              ForEach(upcoming.prefix(4)) { r in
-                UpcomingRow(symbol: r.symbol, title: r.title, caption: reminders.caption(r))
-              }
-              if upcoming.count > 4 {
-                Text("+\(upcoming.count - 4) more").font(.callout).foregroundStyle(.secondary)
-              }
-              Button("Manage reminders…") { model.place = .reminders }.buttonStyle(.link)
-            }
+        if let week = WeekRecap.last(history: journal.history, dreams: diary.dreams), week.key != journal.recapSeen {
+          WeekCard(week: week, kind: model.active) {
+            withAnimation { journal.closeRecap(week.key) }
           }
-          Card {
-            VStack(alignment: .leading, spacing: 14) {
-              PanelTitle("What \(model.active.name) has learned")
-              LearnedRow(
-                symbol: "scope", title: "Focus spot",
-                detail: prefs.focusSpot.map { "During focus, I settle on \(actions.describeSpot($0))." }
-                  ?? "Drag me somewhere during a focus session to teach me a spot.",
-                forget: prefs.focusSpot == nil ? nil : { prefs.focusSpot = nil })
-              LearnedRow(
-                symbol: "sunrise", title: "Your day",
-                detail: !prefs.learnRhythm
-                  ? "Off. Turn it on in Settings."
-                  : rhythm.usualStart().flatMap { start in
-                    rhythm.usualStop().map {
-                      "You usually start around \(Rhythm.hourText(start)) and wrap up around \(Rhythm.hourText($0))."
-                    }
-                  } ?? "Still learning: \(rhythm.learnedDays()) of \(Rhythm.minimumDays) days so far.",
-                forget: rhythm.days.isEmpty ? nil : { rhythm.reset() })
-              if prefs.learnRhythm && !rhythm.days.isEmpty {
-                RhythmGraph(profile: rhythm.profile()).padding(.leading, 34)
+        }
+        if PageColumn.twoPanels(width) {
+          HStack(alignment: .top, spacing: 16) {
+            comingUp
+            learned
+          }
+          .fixedSize(horizontal: false, vertical: true)
+        } else {
+          comingUp
+          learned
+        }
+      }
+    }
+  }
+
+  var comingUp: some View {
+    Card {
+      VStack(alignment: .leading, spacing: 12) {
+        PanelTitle("Coming up")
+        if focus.active {
+          UpcomingRow(
+            symbol: "timer", title: "Focus session",
+            caption: focus.running ? "\(focus.clock) left" : "Paused at \(focus.clock)")
+        }
+        UpcomingRow(symbol: "eye.fill", title: "Eye break", caption: routine.status)
+        let upcoming = reminders.upcoming()
+        ForEach(upcoming.prefix(4)) { r in
+          UpcomingRow(symbol: r.symbol, title: r.title, caption: reminders.caption(r))
+        }
+        if upcoming.count > 4 {
+          Text("+\(upcoming.count - 4) more").font(.callout).foregroundStyle(.secondary)
+        }
+        Button("Manage reminders…") { model.place = .reminders }.buttonStyle(.link)
+      }
+    }
+  }
+
+  var learned: some View {
+    Card {
+      VStack(alignment: .leading, spacing: 14) {
+        PanelTitle("What \(model.active.name) has learned")
+        LearnedRow(
+          symbol: "scope", title: "Focus spot",
+          detail: prefs.focusSpot.map { "During focus, I settle on \(actions.describeSpot($0))." }
+            ?? "Drag me somewhere during a focus session to teach me a spot.",
+          forget: prefs.focusSpot == nil ? nil : { prefs.focusSpot = nil })
+        LearnedRow(
+          symbol: "sunrise", title: "Your day",
+          detail: !prefs.learnRhythm
+            ? "Off. Turn it on in Settings."
+            : rhythm.usualStart().flatMap { start in
+              rhythm.usualStop().map {
+                "You usually start around \(Rhythm.hourText(start)) and wrap up around \(Rhythm.hourText($0))."
               }
-              LearnedRow(
-                symbol: "moon.stars", title: "Dream diary",
-                detail: diary.dreams.isEmpty
-                  ? "After a day together, I’ll dream about it overnight."
-                  : "\(diary.dreams.count) dream\(diary.dreams.count == 1 ? "" : "s") saved.",
-                forget: diary.dreams.isEmpty ? nil : { diary.forget() })
-              if !diary.dreams.isEmpty {
-                DisclosureGroup("Read past dreams", isExpanded: $showDiary) {
-                  VStack(alignment: .leading, spacing: 10) {
-                    ForEach(diary.dreams) { dream in
-                      VStack(alignment: .leading, spacing: 2) {
-                        Text(Journal.date(fromKey: dream.day)?.formatted(date: .abbreviated, time: .omitted) ?? dream.day)
-                          .font(.caption).foregroundStyle(.secondary)
-                        Text(dream.text).fixedSize(horizontal: false, vertical: true)
-                      }
-                    }
-                  }
-                  .padding(.top, 6)
+            } ?? "Still learning: \(rhythm.learnedDays()) of \(Rhythm.minimumDays) days so far.",
+          forget: rhythm.days.isEmpty ? nil : { rhythm.reset() })
+        if prefs.learnRhythm && !rhythm.days.isEmpty {
+          RhythmGraph(profile: rhythm.profile()).padding(.leading, 34)
+        }
+        LearnedRow(
+          symbol: "moon.stars", title: "Dream diary",
+          detail: diary.dreams.isEmpty
+            ? "After a day together, I’ll dream about it overnight."
+            : "\(diary.dreams.count) dream\(diary.dreams.count == 1 ? "" : "s") saved.",
+          forget: diary.dreams.isEmpty ? nil : { diary.forget() })
+        if !diary.dreams.isEmpty {
+          DisclosureGroup("Read past dreams", isExpanded: $showDiary) {
+            VStack(alignment: .leading, spacing: 10) {
+              ForEach(diary.dreams) { dream in
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(Journal.date(fromKey: dream.day)?.formatted(date: .abbreviated, time: .omitted) ?? dream.day)
+                    .font(.caption).foregroundStyle(.secondary)
+                  Text(dream.text).fixedSize(horizontal: false, vertical: true)
                 }
               }
             }
+            .padding(.top, 6)
           }
         }
       }
-      .padding(24)
-      .frame(maxWidth: 980)
-      .frame(maxWidth: .infinity)
     }
   }
 }
@@ -732,7 +907,7 @@ private struct UpcomingRow: View {
     HStack(spacing: 12) {
       Image(systemName: symbol).foregroundStyle(.white).font(.system(size: 13, weight: .semibold))
         .frame(width: 28, height: 28)
-        .background(Color.sage, in: Circle())
+        .background(Color.sage, in: Circle()).accessibilityHidden(true)
       Text(title)
       Spacer()
       Text(caption).foregroundStyle(.secondary).monospacedDigit()
@@ -762,7 +937,7 @@ private struct ChatPage: View {
   /// Show the typing dots while the model writes, or while a quick reply is being "typed".
   var typingShown: Bool { model.thinking || held != nil }
   let suggestions = [
-    "Play ball", "Come here", "Have a treat", "Tell me a joke", "Start a focus session",
+    "Play ball", "What’s coming up?", "Have a treat", "Tell me a joke", "Start a focus session", "Come here",
     "Remind me to stretch every 45 minutes", "Take a nap",
   ]
   var body: some View {
@@ -776,7 +951,8 @@ private struct ChatPage: View {
               .frame(width: 250)
           }
         }
-        .padding(16)
+        .frame(maxWidth: PageColumn.width)
+        .padding(PageColumn.margin)
         .frame(width: g.size.width, height: g.size.height)
       }
       .scrollDisabled(true)
@@ -817,24 +993,12 @@ private struct ChatPage: View {
         }
         .onChange(of: typingShown) { _ in follow(proxy) }
       }
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 6) {
-          ForEach(suggestions, id: \.self) { s in
-            Button(s) { post(s) }
-              .buttonStyle(PillButtonStyle())
-              .glass(in: Capsule(), interactive: true)
-          }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
+      // As many suggestions as fit, and the rest under More.
+      ViewThatFits(in: .horizontal) {
+        ForEach(Array((1...suggestions.count).reversed()), id: \.self) { suggestionRow($0) }
       }
-      // Fade the ends so a cut-off suggestion reads as "more this way".
-      .mask {
-        HStack(spacing: 0) {
-          LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 16)
-          Color.black
-          LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 44)
-        }
-      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 16).padding(.vertical, 8)
       HStack(spacing: 8) {
         TextField("Message \(name)", text: $draft)
           .textFieldStyle(.plain).font(.system(size: 14))
@@ -869,6 +1033,25 @@ private struct ChatPage: View {
     .overlay(alignment: .top) {
       if compact { profileHeader } else { statusCapsule }
     }
+  }
+
+  func suggestionRow(_ count: Int) -> some View {
+    HStack(spacing: 6) {
+      ForEach(suggestions.prefix(count), id: \.self) { s in
+        Button(s) { post(s) }.buttonStyle(PillButtonStyle()).glass(in: Capsule(), interactive: true)
+      }
+      if count < suggestions.count {
+        Menu {
+          ForEach(suggestions.dropFirst(count), id: \.self) { s in Button(s) { post(s) } }
+        } label: {
+          Label("More", systemImage: "ellipsis")
+        }
+        .menuStyle(.button).buttonStyle(PillButtonStyle()).menuIndicator(.hidden)
+        .glass(in: Capsule(), interactive: true)
+        .accessibilityLabel("More suggestions")
+      }
+    }
+    .fixedSize()
   }
 
   var smart: Bool { model.brain == .ready && prefs.smartChat }
@@ -1141,21 +1324,14 @@ private struct FocusPage: View {
     }
   }
   var body: some View {
-    ScrollView {
+    PageScroll { _, _ in
       VStack(spacing: 18) {
         scene
           .frame(height: 400)
           .overlay(alignment: .bottom) { controls.offset(y: 22) }
           .padding(.bottom, 24)
         settings
-        Text("\(model.active.name) settles down beside you and cheers when you finish. The time also shows in the menu bar.")
-          .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-          .padding(.horizontal, 14).padding(.vertical, 8)
-          .glass(cornerRadius: 14)
       }
-      .padding(24)
-      .frame(maxWidth: 980)
-      .frame(maxWidth: .infinity)
     }
   }
 
@@ -1273,7 +1449,7 @@ private struct FocusPage: View {
 
   @ViewBuilder var controls: some View {
     GlassGroup {
-      HStack(spacing: 2) {
+      HStack(spacing: 1) {
         if !focus.active {
           ForEach(FocusSession.presets, id: \.self) { m in
             Button("\(m) min") { focus.setLength(m) }
@@ -1291,7 +1467,7 @@ private struct FocusPage: View {
           .accessibilityLabel(isCustom ? "Custom, \(focus.length) minutes" : "Custom length")
           .accessibilityAddTraits(isCustom ? .isSelected : [])
           .popover(isPresented: $choosingLength, arrowEdge: .bottom) { lengthChooser }
-          Divider().frame(height: 22).padding(.horizontal, 4)
+          Divider().frame(height: 22).padding(.horizontal, 1)
           Button(action: actions.startFocus) { Label("Start focus", systemImage: "play.fill") }
             .buttonStyle(PillButtonStyle(prominent: true))
         } else {
@@ -1321,10 +1497,6 @@ private struct FocusPage: View {
           Text("Opening a distracting app costs a bite, at most one a minute. Finish with it whole and you share it.")
             .font(.caption).foregroundStyle(.secondary)
         }
-      }
-      if guardian.active {
-        Label(guardStatus, systemImage: guardian.bites == 0 ? "checkmark.shield" : "exclamationmark.shield")
-          .foregroundStyle(guardian.bites == 0 ? Color.sage : .orange)
       }
       if prefs.guardTreat {
         Divider()
@@ -1357,9 +1529,12 @@ private struct FocusPage: View {
         }
         .menuStyle(.borderlessButton).fixedSize().disabled(candidates.isEmpty)
       }
+      Divider()
+      Text("\(model.active.name) settles down beside you and cheers when you finish. The time also shows in the menu bar.")
+        .font(.caption).foregroundStyle(.secondary)
     }
     .padding(18)
-    .frame(maxWidth: 560, alignment: .leading)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .glass(cornerRadius: 22)
   }
 }
@@ -1441,6 +1616,7 @@ private struct RemindersPage: View {
     }
     .formStyle(.grouped)
     .seeThrough()
+    .formColumn()
   }
 }
 
@@ -1519,6 +1695,7 @@ private struct SettingsPage: View {
               .font(.caption).foregroundStyle(.secondary)
           }
         }
+        .accessibilityLabel("Quiet mode")
         Picker("Chattiness", selection: $prefs.chatter) {
           Text("Rarely").tag(Prefs.Chatter.rarely)
           Text("Sometimes").tag(Prefs.Chatter.sometimes)
@@ -1537,6 +1714,7 @@ private struct SettingsPage: View {
             .font(.caption).foregroundStyle(.secondary)
           }
         }
+        .accessibilityLabel("Step away during calls and full-screen apps")
         Toggle("Leave \(model.active.persona.trail.label)", isOn: $prefs.trails)
         Toggle(isOn: $prefs.dancesToMusic) {
           VStack(alignment: .leading, spacing: 2) {
@@ -1544,6 +1722,7 @@ private struct SettingsPage: View {
             Text("Works with Music and Spotify.").font(.caption).foregroundStyle(.secondary)
           }
         }
+        .accessibilityLabel("Dance when music plays")
       }
       Section {
         Toggle(isOn: $prefs.smartChat) {
@@ -1557,6 +1736,7 @@ private struct SettingsPage: View {
             .font(.caption).foregroundStyle(.secondary)
           }
         }
+        .accessibilityLabel("Smarter chat with Apple Intelligence")
         .disabled(model.brain != .ready)
       } header: {
         Text("Chat")
@@ -1571,6 +1751,7 @@ private struct SettingsPage: View {
             .font(.caption).foregroundStyle(.secondary)
           }
         }
+        .accessibilityLabel("Learn my daily rhythm")
         if prefs.learnRhythm && rhythm.learnedDays() == 0 {
           Text("Your usual hours appear here after your first full day.")
             .font(.caption).foregroundStyle(.secondary)
@@ -1594,6 +1775,30 @@ private struct SettingsPage: View {
           "Stay on this display",
           isOn: Binding(get: { model.pinned }, set: { if $0 != model.pinned { actions.togglePin() } }))
         Toggle("Keep companion visible when showing the desktop", isOn: $prefs.keepOnDesktop)
+        Toggle(isOn: $prefs.perches) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Sit on windows")
+            Text("\(model.active.name) hops onto the front window, and tumbles off when you move or close it.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .accessibilityLabel("Sit on windows")
+        Toggle(isOn: $prefs.laser) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Laser pointer")
+            Text("Hold ⌥⌘ and move the pointer. \(model.active.name) chases the red dot.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .accessibilityLabel("Laser pointer")
+        Toggle(isOn: $prefs.feelsMac) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("React to heat and battery")
+            Text("A word when your Mac runs hot or the battery drops to 20%.")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .accessibilityLabel("React to heat and battery")
         LabeledContent("Find companion") {
           Button("Call to the pointer", action: actions.come)
         }
@@ -1654,5 +1859,6 @@ private struct SettingsPage: View {
     }
     .formStyle(.grouped)
     .seeThrough()
+    .formColumn()
   }
 }
